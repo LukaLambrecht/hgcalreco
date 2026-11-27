@@ -24,7 +24,7 @@ Common options: `-i <hyperopt output dir>` (default: the latest 5D HSi run, see 
   and a summary table per run (`<run>/summary_<truth type>.csv`, usable with
   `../clue-parameter-sensitivity/plot_param_distributions.py`).
 - `plot_hyperopt_param_distributions.py`: the distributions of the parameter values of the best trials of each run
-  (`--best_percent`, default 10), overlaid for all runs (`param_distributions_best<x>.png`; histograms of the continuous
+  (`--best_percent`, default 10 and 5, one plot each), overlaid for all runs (`param_distributions_best<x>.png`; histograms of the continuous
   values with logarithmic bins over the search range, one bin per value for a discrete search space),
   with the default value as a dashed line, to see whether the runs converge to consistent values.
 - `hyperoptutils.py`: common tools (finding the runs, reading the trials in chronological order).

@@ -2,7 +2,8 @@
 # (similar to ../clue-parameter-sensitivity/plot_param_distributions.py for the grid scans),
 # to see whether the independent runs converge to consistent parameter values.
 #
-# For each run, the best x% of its trials (by the hyperopt metric, see --best_percent) are selected,
+# For each run, the best x% of its trials (by the hyperopt metric, see --best_percent; default 10 and 5,
+# one plot each) are selected,
 # and for each parameter, the fraction of the selected trials per bin is shown (one line per run).
 # Bins: logarithmic between the minimum and maximum value in the grid file of the hyperopt output (grid.json)
 # for positive parameters (linear otherwise), or one bin per value for a discrete search space.
@@ -10,7 +11,7 @@
 #
 # Output: param_distributions_best<x>.png in the output directory.
 #
-# Example: python3 plot_hyperopt_param_distributions.py -i <hyperopt output dir> --best_percent 10
+# Example: python3 plot_hyperopt_param_distributions.py -i <hyperopt output dir> --best_percent 10 5
 
 
 import os
@@ -81,7 +82,9 @@ def plot_param_distributions(selected, grid, outputfile, title=None, nbins=15):
             ticks = np.sort(np.array(el['values'], dtype=float))
             ax.set_xticks(ticks)
             ax.set_xticklabels([f'{v:g}' for v in ticks])
-        ax.set_xlim(edges[0], edges[-1])
+        # small margin on the low side, so that a default value at the lower edge of the range stays visible
+        if log: ax.set_xlim(edges[0] * (edges[0] / edges[-1])**0.04, edges[-1])
+        else: ax.set_xlim(edges[0] - 0.04 * (edges[-1] - edges[0]), edges[-1])
         if 'default' in el:
             ax.axvline(el['default'], color='#1a1a1a', linestyle='--', linewidth=1.5, label='Default value')
         ax.set_xlabel(PARAM_LABELS.get(name, name), fontsize=15)
@@ -112,23 +115,25 @@ if __name__=='__main__':
     parser.add_argument('-i', '--inputdir', default=DEFAULT_INPUT, help='Hyperopt output directory')
     parser.add_argument('-o', '--outputdir', default=None,
         help='Output directory (default: output_<name of the input directory, without "output_"> next to this script)')
-    parser.add_argument('--best_percent', default=10., type=float,
-        help='Percentage of the best trials (by metric) of each run to select (default: 10)')
+    parser.add_argument('--best_percent', default=[10., 5.], type=float, nargs='+',
+        help='Percentage(s) of the best trials (by metric) of each run to select, one plot each (default: 10 5)')
     parser.add_argument('--nbins', default=15, type=int, help='Number of bins for continuous parameters (default: 15)')
     args = parser.parse_args()
     outputdir = args.outputdir or get_default_outputdir(args.inputdir)
 
     with open(os.path.join(args.inputdir, 'grid.json')) as f: grid = json.load(f)
-    selected = {}
+    # successful trials of each run, sorted by decreasing metric
+    sorted_trials = {}
     for rundir in get_runs(args.inputdir):
         trials = [trial for trial in load_trials(rundir) if trial['status'] == 'ok']
-        trials = sorted(trials, key=lambda trial: -trial['metric'])
-        nselected = max(int(round(len(trials) * args.best_percent / 100)), 1)
-        selected[os.path.basename(rundir)] = trials[:nselected]
-    nselected = [len(trials) for trials in selected.values()]
-    print(f'Selected the best {args.best_percent:g}% of the trials of {len(selected)} runs'
-          + f' ({min(nselected)} to {max(nselected)} trials per run).')
+        sorted_trials[os.path.basename(rundir)] = sorted(trials, key=lambda trial: -trial['metric'])
 
     os.makedirs(outputdir, exist_ok=True)
-    plot_param_distributions(selected, grid, os.path.join(outputdir, f'param_distributions_best{args.best_percent:g}.png'),
-        title=f'Best {args.best_percent:g}% of the trials of each run')
+    for best_percent in args.best_percent:
+        selected = {run: trials[:max(int(round(len(trials) * best_percent / 100)), 1)]
+                    for run, trials in sorted_trials.items()}
+        nselected = [len(trials) for trials in selected.values()]
+        print(f'Selected the best {best_percent:g}% of the trials of {len(selected)} runs'
+              + f' ({min(nselected)} to {max(nselected)} trials per run).')
+        plot_param_distributions(selected, grid, os.path.join(outputdir, f'param_distributions_best{best_percent:g}.png'),
+            title=f'Best {best_percent:g}% of the trials of each run')
