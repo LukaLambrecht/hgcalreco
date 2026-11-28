@@ -49,29 +49,30 @@ def get_density(counts, r_edges):
     return per_event.mean(axis=0), per_event.std(axis=0) / np.sqrt(len(per_event))
 
 
-def style_density_axes(ax, xlim=None, rmax=None):
+def style_density_axes(ax, xlim=None, rmax=None, quantity='Particles'):
     ax.set_xscale('log')
     if xlim is not None: ax.set_xlim(*xlim)
     if rmax is not None: ax.set_ylim(0, rmax)
-    ax.set_xlabel('Particles per cm$^2$ per event', fontsize=14)
+    ax.set_xlabel(f'{quantity} per cm$^2$ per event', fontsize=14)
     ax.set_ylabel('Distance from the beam line (cm)', fontsize=14)
     ax.tick_params(axis='both', labelsize=12)
     ax.grid(color='#e6e6e6', linewidth=0.8, which='major')
     ax.set_axisbelow(True)
 
 
-def plot_layer(r_centers, densities, lidx, layer, outputfile, xlim, rmax, nevents):
+def plot_layer(r_centers, densities, lidx, layer, outputfile, xlim, rmax, nevents,
+               categories=CATEGORIES, labels=CATEGORY_LABELS, colors=COLORS, quantity='Particles'):
     fig, ax = plt.subplots(figsize=(6.5, 6))
-    for cat in CATEGORIES:
+    for cat in categories:
         mean, err = densities[cat][0][lidx], densities[cat][1][lidx]
         valid = mean > 0
         ax.fill_betweenx(r_centers[valid], np.clip(mean - err, 1e-12, None)[valid], (mean + err)[valid],
-            color=COLORS[cat], alpha=0.25, linewidth=0)
-        ax.plot(np.where(valid, mean, np.nan), r_centers, color=COLORS[cat], linewidth=1.5, label=CATEGORY_LABELS[cat])
+            color=colors[cat], alpha=0.25, linewidth=0)
+        ax.plot(np.where(valid, mean, np.nan), r_centers, color=colors[cat], linewidth=1.5, label=labels[cat])
     for r in (LAYER_RMIN[layer], LAYER_RMAX[layer]):
         ax.axhline(r, color='grey', linestyle=':', linewidth=1.2)
     ax.plot([], [], color='grey', linestyle=':', linewidth=1.2, label='Active range')
-    style_density_axes(ax, xlim=xlim, rmax=rmax)
+    style_density_axes(ax, xlim=xlim, rmax=rmax, quantity=quantity)
     ax.set_title(layer_label(layer), fontsize=13)
     ax.legend(fontsize=12, loc='upper right', title=f'{nevents} events', title_fontsize=11)
     fig.tight_layout()
@@ -79,7 +80,7 @@ def plot_layer(r_centers, densities, lidx, layer, outputfile, xlim, rmax, nevent
     plt.close(fig)
 
 
-def plot_all_layers(r_centers, density, layers, outputfile, xlim, rmax, nevents):
+def plot_all_layers(r_centers, density, layers, outputfile, xlim, rmax, nevents, quantity='Particles'):
     fig, ax = plt.subplots(figsize=(7.5, 6))
     # rainbow colours from layer 1 (blue) to the last layer (red)
     cmap = plt.get_cmap('rainbow')
@@ -87,7 +88,7 @@ def plot_all_layers(r_centers, density, layers, outputfile, xlim, rmax, nevents)
     for lidx, layer in enumerate(layers):
         mean = density[lidx]
         ax.plot(np.where(mean > 0, mean, np.nan), r_centers, color=cmap(norm(layer)), linewidth=1)
-    style_density_axes(ax, xlim=xlim, rmax=rmax)
+    style_density_axes(ax, xlim=xlim, rmax=rmax, quantity=quantity)
     sm = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
     cbar = fig.colorbar(sm, ax=ax)
     cbar.set_label('Layer', fontsize=14)
@@ -97,18 +98,19 @@ def plot_all_layers(r_centers, density, layers, outputfile, xlim, rmax, nevents)
     plt.close(fig)
 
 
-def plot_map(r_edges, density, layers, outputfile, rmax, nevents):
+def plot_map(r_edges, density, layers, outputfile, rmax, nevents, quantity='Particles'):
+    # note: layers must be consecutive (rows of density); layers without entries are left empty
     fig, ax = plt.subplots(figsize=(9, 6))
     layer_edges = np.arange(layers[0] - 0.5, layers[-1] + 1)
     values = np.where(density > 0, density, np.nan).T
     mesh = ax.pcolormesh(layer_edges, r_edges, values, norm=LogNorm(vmin=np.nanmin(values), vmax=np.nanmax(values)),
         cmap='viridis', shading='flat')
     cbar = fig.colorbar(mesh, ax=ax)
-    cbar.set_label('Particles per cm$^2$ per event', fontsize=14)
+    cbar.set_label(f'{quantity} per cm$^2$ per event', fontsize=14)
     cbar.ax.tick_params(labelsize=12)
-    ax.axvline(N_EE_LAYERS + 0.5, color='white', linestyle='--', linewidth=1)
-    ax.text(N_EE_LAYERS / 2 + 0.5, rmax * 0.95, 'CE-E', color='white', ha='center', va='top', fontsize=13)
-    ax.text((N_EE_LAYERS + layers[-1]) / 2 + 0.5, rmax * 0.95, 'CE-H', color='white', ha='center', va='top', fontsize=13)
+    ax.axvline(N_EE_LAYERS + 0.5, color='#404040', linestyle='--', linewidth=1)
+    ax.text(N_EE_LAYERS / 2 + 0.5, rmax * 0.95, 'CE-E', color='#404040', ha='center', va='top', fontsize=13)
+    ax.text((N_EE_LAYERS + layers[-1]) / 2 + 0.5, rmax * 0.95, 'CE-H', color='#404040', ha='center', va='top', fontsize=13)
     ax.set_ylim(0, rmax)
     ax.set_xlabel('Layer', fontsize=14)
     ax.set_ylabel('Distance from the beam line (cm)', fontsize=14)

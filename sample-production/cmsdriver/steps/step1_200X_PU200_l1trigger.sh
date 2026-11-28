@@ -1,0 +1,16 @@
+cmsDriver.py step1 \
+  --python_filename step1_DIGI_L1THGCAL.py \
+  --eventcontent FEVTDEBUG \
+  --customise SLHCUpgradeSimulations/Configuration/aging.customise_aging_1000 \
+  --datatier GEN-SIM-DIGI \
+  --conditions auto:phase2_realistic_T35 \
+  --customise_commands "process.load('L1Trigger.L1THGCal.hgcalVFE_cff'); process.load('L1Trigger.L1THGCal.hgcalConcentrator_cff'); process.L1THGCalTriggerCellsTask = cms.Task(process.l1tHGCalVFEProducer, process.l1tHGCalConcentratorProducer); process.L1THGCalTriggerCells_step = cms.Path(process.L1THGCalTriggerCellsTask); process.schedule.insert(1, process.L1THGCalTriggerCells_step)" \
+  --step DIGI:pdigi_valid \
+  --geometry ExtendedRun4D127 \
+  --era Phase2C26I13M9 \
+  --mc \
+  --filein file:FILEIN \
+  --fileout FILEOUT \
+  -n NUM_EVENTS \
+  --pileup_input "dbs:/RelValMinBias_14TeV/CMSSW_20_0_0-150X_mcRun4_realistic_v1_STD_D127_RecycledGEN_noPU_16Aug26-v1/GEN-SIM" \
+  --pileup 'AVE_200_BX_25ns'

@@ -13,9 +13,8 @@ a chain of cmsDriver commands (see [cmsdriver](cmsdriver) for examples),
 and run `python3 produce.py` with the appropriate options
 (use `python3 produce.py -h` to see all available options).
 
-Which collections to keep in the output files?
-Currently this is hard-coded in `produce.py`, but maybe to make more flexible later.
-In any case, it seems that the option with "reduced" output is good enough for all practical purposes so far
+Which collections to keep in the output files? See the output modes below.
+It seems that the option with "reduced" (`hgcal`) output is good enough for all practical purposes so far
 (and probably can be trimmed even further).
 This includes:
 - Re-running the HGCAL-specific reconstruction on the produced samples.
@@ -26,6 +25,35 @@ This includes:
 The only exception so far is if you want to run the full re-reco (rather than the HGCAL-specific one),
 for this you need to produce the samples with the "full" output option.
 But then at the time of writing there is no good reason to want to the full re-reco as opposed to the HGCAL-specific one.
+
+### Random seeds
+`produce.py` gives every random engine (generator, Geant4, pileup mixing, digitization, ...) its own seed,
+different per job and per step and reproducible: (job index + 1) * 100000 + step index * 10000 + engine index.
+Note: before 28 November 2026 only the generator seed was varied, so all jobs of a production had the same pileup
+and noise (and a neutrino gun production consisted of identical copies of the same events).
+
+### Output modes
+The content of the output files (of the last step of the chain) is set with `--output-mode`:
+- `hgcal` (default): lean content for the HGCAL-specific re-reco and the analysis scripts.
+- `truth`: same as `hgcal`, plus the MC-truth graph.
+- `full`: (almost) everything, needed only for the full re-reco.
+- `l1trigger`: only the L1 HGCAL trigger cells, after the front-end (`l1tHGCalVFEProducer`, all trigger cells)
+  and after the concentrator selection (`l1tHGCalConcentratorProducer`, the trigger cells sent to the back-end),
+  plus the pileup info and the generator particles.
+  To be used with a chain whose last step runs the HGCAL trigger primitive generator, see below.
+
+### L1 HGCAL trigger cells with pileup
+For trigger cell occupancy studies, use the neutrino gun fragment (an empty signal event, so that the event
+contains only pileup) with the dedicated chain `chain_200X_l1trigger_PU200.json`:
+GEN-SIM, then DIGI with PU200 (same pileup input as `chain_200X_full_PU200.json`) followed by only the
+front-end and concentrator stages of the HGCAL trigger primitive generator (no L1 track trigger, HLT or RECO,
+so much cheaper than the full chain), e.g.
+```
+python3 produce.py -f fragments/nu_gun_cfi.py -c cmsdriver/chain_200X_l1trigger_PU200.json \
+    -w <output directory> -n <events per job> -j <number of jobs> --tag nugun_l1trigger \
+    --output-mode l1trigger --request-memory 8000 --proxy <proxy> --submit
+```
+`postprocess.py` takes the output of the last step of the chain, whatever its number.
 
 ### Baseline reference sample
 Start from this example:

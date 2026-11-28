@@ -37,9 +37,13 @@ if __name__=='__main__':
         print('  ' + cmd)
         os.system(cmd)
 
-    # move all output root files to the top-level directory
-    output = sorted(glob.glob(os.path.join(proddir, 'job*', 'step2.root')))
-    print('Moving output files...')
+    # move all output root files (the output of the last step of the chain) to the top-level directory
+    stepfiles = glob.glob(os.path.join(proddir, jobdirs[0], 'step*.root'))
+    if len(stepfiles)==0:
+        raise Exception(f'No output files found in {os.path.join(proddir, jobdirs[0])}')
+    laststep = max(stepfiles, key=lambda f: int(os.path.basename(f)[len('step'):-len('.root')]))
+    output = sorted(glob.glob(os.path.join(proddir, 'job*', os.path.basename(laststep))))
+    print(f'Moving output files ({os.path.basename(laststep)})...')
     for f in output:
         idx = int(f.split('/')[-2].replace('job', ''))
         new = os.path.join(proddir, f'file_{idx}.root')

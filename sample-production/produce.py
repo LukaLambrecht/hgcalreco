@@ -25,11 +25,14 @@ if __name__=='__main__':
     parser.add_argument('--proxy', default=None)
     parser.add_argument('--overwrite', default=False, action='store_true')
     parser.add_argument('--remove-intermediate-output', default=False, action='store_true')
-    parser.add_argument('--output-mode', default='hgcal', choices=['hgcal', 'full', 'truth'],
+    parser.add_argument('--output-mode', default='hgcal', choices=['hgcal', 'full', 'truth', 'l1trigger'],
         help='"truth" is the same as "hgcal", but also keeps the MC-truth graph'
              ' (see PhysicsTools/TruthInfo). The graph itself is built at DIGI by'
              ' default for all Run4 eras (via the enableTruth process modifier)'
-             ' from CMSSW_20_1_X onwards; older releases are not supported.')
+             ' from CMSSW_20_1_X onwards; older releases are not supported.'
+             ' "l1trigger" keeps only the L1 HGCAL trigger cells (after the front-end and after the'
+             ' concentrator selection), the pileup info and the generator particles; meant for a chain'
+             ' whose last step runs the HGCAL trigger primitive generator, e.g. chain_200X_l1trigger_PU200.json.')
     parser.add_argument('--request-memory', default=2000, type=int,
         help='Requested memory in MB. Increase this for pileup chains,'
              ' which need substantially more memory than no-pileup ones'
@@ -122,9 +125,15 @@ if __name__=='__main__':
             cmd = '--'.join(parts)
 
         # set output of the last step
-        # note: this currently assumes the last step is MiniAOD level,
-        #       maybe later try to generalize.
         if stepidx == len(cmds)-1:
+
+            # name of the output module of this step (cmsDriver names it after the event content,
+            # e.g. MINIAODSIMoutput for --eventcontent MINIAODSIM)
+            eventcontent = cmd.split('--eventcontent')[1].split()[0].split(',')[0]
+            output = f'process.{eventcontent}output'
+            # whether this step runs the reconstruction
+            stepspec = cmd.split('--step')[1].split()[0]
+            has_reco = any(s.split(':')[0] == 'RECO' for s in stepspec.split(','))
 
             # Produce association between TrackingParticles and RecoTracks.
             # These products do not depend on HGCAL CLUE settings,
@@ -136,7 +145,7 @@ if __name__=='__main__':
                 'trackingParticleRecoTrackAsssociation' in item
                 for item in customization
             )
-            if not has_tracking_associations:
+            if has_reco and not has_tracking_associations:
                 customization.append("process.load('SimGeneral.TrackingAnalysis.simHitTPAssociation_cfi')")
                 customization.append("process.load('SimTracker.TrackerHitAssociation.tpClusterProducer_cfi')")
                 customization.append("process.load('SimTracker.TrackAssociatorProducers.quickTrackAssociatorByHits_cfi')")
@@ -156,31 +165,31 @@ if __name__=='__main__':
             # note: does not actually seem to keep everything, some RECO products are dropped
             #       (but not sure which ones or why...)
             if args.output_mode == "full":
-                customization.append('process.MINIAODSIMoutput.outputCommands.append(\'keep *_*_*_HLT\')')
-                customization.append('process.MINIAODSIMoutput.outputCommands.append(\'keep *_*_*_SIM\')')
+                customization.append(f'{output}.outputCommands.append(\'keep *_*_*_HLT\')')
+                customization.append(f'{output}.outputCommands.append(\'keep *_*_*_SIM\')')
                 # custom additions to be able to run the "minimal" (i.e. HGCAL-specific) re-reco on these files
                 # note: without this addition, some RECO products (in particular the HGCalRecHits)
                 #       seem to be missing from the produced files; not sure why because other RECO
                 #       collections are present.
-                customization.append('process.MINIAODSIMoutput.outputCommands.append(\'keep *_HGCalRecHit_*_*\')')
-                customization.append('process.MINIAODSIMoutput.outputCommands.append(\'keep *_HGCalUncalibRecHit_*_*\')')
-                customization.append('process.MINIAODSIMoutput.outputCommands.append(\'keep *_hgcalDigis_*_*\')')
-                customization.append('process.MINIAODSIMoutput.outputCommands.append(\'keep *_hfnoseDigis_*_*\')')
+                customization.append(f'{output}.outputCommands.append(\'keep *_HGCalRecHit_*_*\')')
+                customization.append(f'{output}.outputCommands.append(\'keep *_HGCalUncalibRecHit_*_*\')')
+                customization.append(f'{output}.outputCommands.append(\'keep *_hgcalDigis_*_*\')')
+                customization.append(f'{output}.outputCommands.append(\'keep *_hfnoseDigis_*_*\')')
                 # tracking and timing inputs needed by TICL merge/PF-TICL
                 # and by SimTrackster construction in the downstream re-reco.
                 # Keep the explicit CMSSW RECO track products as well as the
                 # broad labels: persisted TICL/MTD objects can carry refs back
                 # to the original reco::Track collection.
-                customization.append('process.MINIAODSIMoutput.outputCommands.append(\'keep *_generalTracks_*_*\')')
-                customization.append('process.MINIAODSIMoutput.outputCommands.append(\'keep *_muons1stStep_*_*\')')
-                customization.append('process.MINIAODSIMoutput.outputCommands.append(\'keep *_globalMuons_*_*\')')
-                customization.append('process.MINIAODSIMoutput.outputCommands.append(\'keep *_standAloneMuons_*_*\')')
-                customization.append('process.MINIAODSIMoutput.outputCommands.append(\'keep *_tevMuons_*_*\')')
-                customization.append('process.MINIAODSIMoutput.outputCommands.append(\'keep *_trackExtenderWithMTD_*_*\')')
-                customization.append('process.MINIAODSIMoutput.outputCommands.append(\'keep *_tofPID_*_*\')')
-                customization.append('process.MINIAODSIMoutput.outputCommands.append(\'keep *_mtdTrackQualityMVA_*_*\')')
-                customization.append('process.MINIAODSIMoutput.outputCommands.append(\'keep *_trackingParticleRecoTrackAsssociation_*_*\')')
-                customization.append('process.MINIAODSIMoutput.outputCommands.append(\'keep *_simHitTPAssocProducer_simTrackToTP_*\')')
+                customization.append(f'{output}.outputCommands.append(\'keep *_generalTracks_*_*\')')
+                customization.append(f'{output}.outputCommands.append(\'keep *_muons1stStep_*_*\')')
+                customization.append(f'{output}.outputCommands.append(\'keep *_globalMuons_*_*\')')
+                customization.append(f'{output}.outputCommands.append(\'keep *_standAloneMuons_*_*\')')
+                customization.append(f'{output}.outputCommands.append(\'keep *_tevMuons_*_*\')')
+                customization.append(f'{output}.outputCommands.append(\'keep *_trackExtenderWithMTD_*_*\')')
+                customization.append(f'{output}.outputCommands.append(\'keep *_tofPID_*_*\')')
+                customization.append(f'{output}.outputCommands.append(\'keep *_mtdTrackQualityMVA_*_*\')')
+                customization.append(f'{output}.outputCommands.append(\'keep *_trackingParticleRecoTrackAsssociation_*_*\')')
+                customization.append(f'{output}.outputCommands.append(\'keep *_simHitTPAssocProducer_simTrackToTP_*\')')
 
             # output option 2: hgcal-specific minimal content
             # note: gives lean files, but not sure if they contain enough info to re-run HGCAL reco on top.
@@ -236,9 +245,9 @@ if __name__=='__main__':
                   '*_allLayerClusterToTracksterAssociations*_*_*'
                 ]
                 for collection in drop:
-                    customization.append(f'process.MINIAODSIMoutput.outputCommands.append(\'drop {collection}\')')
+                    customization.append(f'{output}.outputCommands.append(\'drop {collection}\')')
                 for collection in keep:
-                    customization.append(f'process.MINIAODSIMoutput.outputCommands.append(\'keep {collection}\')')
+                    customization.append(f'{output}.outputCommands.append(\'keep {collection}\')')
 
             # output option 3: same lean content as "hgcal", plus the MC-truth graph
             # products (see PhysicsTools/TruthInfo).
@@ -302,9 +311,32 @@ if __name__=='__main__':
                   'TruthGraph_mix_*_*',
                 ]
                 for collection in drop:
-                    customization.append(f'process.MINIAODSIMoutput.outputCommands.append(\'drop {collection}\')')
+                    customization.append(f'{output}.outputCommands.append(\'drop {collection}\')')
                 for collection in keep:
-                    customization.append(f'process.MINIAODSIMoutput.outputCommands.append(\'keep {collection}\')')
+                    customization.append(f'{output}.outputCommands.append(\'keep {collection}\')')
+
+            # output option 4: L1 HGCAL trigger cells only (e.g. for occupancy studies on neutrino gun + pileup)
+            # note: the trigger cells must be produced in this step, see e.g. cmsdriver/steps/step1_200X_PU200_l1trigger.sh
+            #       (which runs only the HGCAL front-end and concentrator stages of the trigger primitive generator).
+            elif args.output_mode == "l1trigger":
+
+                drop = [
+                '*_*_*_*'
+                ]
+                keep = [
+                  # all trigger cells after the front-end (VFE) processing
+                  '*_l1tHGCalVFEProducer_*_*',
+                  # trigger cells selected by the concentrator (the ones sent to the back-end)
+                  '*_l1tHGCalConcentratorProducer_*_*',
+                  # number of pileup interactions per event
+                  '*_addPileupInfo_*_*',
+                  # generator information of the signal
+                  '*GenParticle*_*_*_*',
+                ]
+                for collection in drop:
+                    customization.append(f'{output}.outputCommands.append(\'drop {collection}\')')
+                for collection in keep:
+                    customization.append(f'{output}.outputCommands.append(\'keep {collection}\')')
 
             else:
                 msg = f'Output mode "{args.output_mode}" not recognized.'
@@ -324,13 +356,20 @@ if __name__=='__main__':
     job_cmds = []
     for jobidx in range(args.number_of_jobs):
         this_job_cmds = []
-        # add random seed
-        # note: use jobidx + 1 because using random seed 0 gives errors!
+        # set the random seeds
+        # note: ALL random engines (generator, Geant4, pileup mixing, digitization, ...) must get different seeds
+        #       per job; setting only the generator seed gives identical pileup and noise in every job
+        #       (and fully identical events for a neutrino gun).
+        #       Each engine gets a distinct, reproducible seed: (jobidx + 1) * 100000 + stepidx * 10000 + engine index
+        #       (seed 0 gives errors, hence jobidx + 1).
         # note: the --customise_commands option seems to silently override any previous option with the same name...
         #       so need to take care in how to add it.
         tag = 'customise_commands'
-        opt = f'process.RandomNumberGeneratorService.generator.initialSeed = {jobidx+1}'
-        for cmd in cmds:
+        for stepidx, cmd in enumerate(cmds):
+            seedbase = (jobidx + 1) * 100000 + stepidx * 10000
+            opt = ('from IOMC.RandomEngine.RandomServiceHelper import RandomNumberServiceHelper; '
+                   '_seedhelper = RandomNumberServiceHelper(process.RandomNumberGeneratorService); '
+                   f'_seedhelper.insertSeeds(*[{seedbase} + _i for _i in range(_seedhelper.countSeeds())])')
             if f'--{tag}' not in cmd:
                 appendix = f'--{tag} "{opt}"'
                 cmd = cmd + ' ' + appendix

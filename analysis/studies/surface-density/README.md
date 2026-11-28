@@ -41,3 +41,20 @@ Two steps, so that the plots can be iterated on quickly:
 - `surfacedensitytools.py`: common definitions (layer positions and active ranges, particle categories, loading,
   extrapolation and counting).
 - `dump_layer_radii_cfg.py`: cmsRun config to dump the layer parameters from the geometry (see above).
+
+## L1 trigger cells
+
+The same density, but for the L1 HGCAL trigger cells in a realistic pileup scenario (measured, not extrapolated),
+from a neutrino gun PU200 sample produced with the `l1trigger` output mode (see `sample-production/README.md`).
+Two stages of the trigger primitive generator: after the front-end processing (`l1tHGCalVFEProducer`, all trigger cells)
+and after the concentrator selection (`l1tHGCalConcentratorProducer`, the trigger cells sent to the back-end;
+with the default threshold selection, above 1.35 transverse MIPs).
+Only the trigger layers have trigger cells: the odd CE-E layers (1, 3, ..., 25) and all CE-H layers.
+
+- `extract_trigger_cells.py` (run once, ~1 s per PU200 event): stores per trigger cell the layer (from its |z|),
+  the distance from the beam line and the transverse energy in MIPs, for both stages
+  (`-i <files or production directory>`, `-o <npz file>`, default on EOS in `hgcalreco-data/surface-density/`).
+- `plot_trigger_cell_density.py` (seconds): per-layer plots with both stages (`--per_layer`), all trigger layers
+  overlaid and the layer vs radius map per stage (`density_all_layers_<stage>.png`, `density_map_<stage>.png`),
+  and a table (`density.csv`), in `output_trigger_cells/` by default; `--min_mipt` for a minimum transverse energy,
+  `--rbin` (default 5 cm, larger than the trigger cells), `--rmax`. Reuses the plotting functions of `plot_surface_density.py`.
