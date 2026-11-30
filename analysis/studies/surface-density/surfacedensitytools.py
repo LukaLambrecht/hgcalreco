@@ -33,6 +33,7 @@ _SC_RMIN = [154.506, 154.506, 154.506, 154.506, 138.252, 138.252, 118.699, 118.6
 _SC_RMAX = [200.506, 209.413, 215.616, 218.718, 233.116, 243.496, 254.339, 259.879, 259.879, 259.879,
             259.879, 259.879, 243.496, 243.496]
 LAYER_SI_RMAX = {layer: _SI_RMAX[layer - 1] for layer in range(1, 48)}
+LAYER_SC_RMIN = {layer: _SC_RMIN[layer - 34] for layer in range(34, 48)}
 # active radial range of each layer: from the inner edge of the silicon to the outer edge of the silicon or scintillator
 # (the active area is approximated by a full ring; its real edges follow the wafer and tile boundaries)
 LAYER_RMIN = {layer: _SI_RMIN[layer - 1] for layer in range(1, 48)}

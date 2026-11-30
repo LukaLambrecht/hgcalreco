@@ -6,7 +6,8 @@
 #
 # Per trigger cell (of the in-time bunch crossing), for each stage: the layer (1-47, from the |z| position,
 # see surfacedensitytools.py), the distance from the beam line r (cm) and the transverse energy in MIPs (mipPt),
-# the latter two as float16 (about 0.5 MB per PU200 event);
+# the latter two as float16 (about 1 MB per PU200 event), and the scintillator ring number from the detector id
+# (0 for silicon);
 # event_offsets_<stage> gives the first trigger cell of each event. Both endcaps are stored together.
 #
 # This is the slow step (~140k trigger cells per PU200 event after the front-end); the plotting runs on its output.
@@ -40,16 +41,19 @@ STAGES = {
 CPP_HELPER = '''
 #include "DataFormats/L1THGCal/interface/HGCalTriggerCell.h"
 #include "DataFormats/L1Trigger/interface/BXVector.h"
+#include "DataFormats/ForwardDetId/interface/HGCScintillatorDetId.h"
 #include <vector>
 #include <cmath>
 std::vector<std::vector<float>> getTriggerCells(const BXVector<l1t::HGCalTriggerCell>& cells) {
-  // returns {|z|, r, mipPt} of the trigger cells in bunch crossing 0
-  std::vector<std::vector<float>> out(3);
+  // returns {|z|, r, mipPt, ring (0 for silicon)} of the trigger cells in bunch crossing 0
+  std::vector<std::vector<float>> out(4);
   for (auto it = cells.begin(0); it != cells.end(0); ++it) {
     const auto& pos = it->position();
     out[0].push_back(std::abs(pos.z()));
     out[1].push_back(std::hypot(pos.x(), pos.y()));
     out[2].push_back(it->mipPt());
+    const DetId id(it->detId());
+    out[3].push_back(id.det() == DetId::HGCalHSc ? HGCScintillatorDetId(id).ring() : 0);
   }
   return out;
 }
@@ -87,7 +91,7 @@ if __name__=='__main__':
     events = Events(inputfiles)
     nevents = events.size() if args.nevents < 0 else min(args.nevents, events.size())
     print(f'Processing {nevents} events...')
-    data = {stage: {'layer': [], 'r': [], 'mipPt': []} for stage in STAGES}
+    data = {stage: {'layer': [], 'r': [], 'mipPt': [], 'ring': []} for stage in STAGES}
     offsets = {stage: [0] for stage in STAGES}
     nunmatched = 0
     start = time.time()
@@ -103,6 +107,7 @@ if __name__=='__main__':
             nunmatched += int((layers == 0).sum())
             data[stage]['layer'].append(layers.astype(np.uint8))
             data[stage]['r'].append(r)
+            data[stage]['ring'].append(np.array(res[3], dtype=np.uint8))
             data[stage]['mipPt'].append(mippt)
             offsets[stage].append(offsets[stage][-1] + len(r))
         if (idx + 1) % 10 == 0 or idx + 1 == nevents:

@@ -62,11 +62,13 @@ def style_density_axes(ax, xlim=None, rmax=None, quantity='Particles'):
 
 def plot_layer(r_centers, densities, lidx, layer, outputfile, xlim, rmax, nevents,
                categories=CATEGORIES, labels=CATEGORY_LABELS, colors=COLORS, quantity='Particles'):
+    # r_centers: one array for all layers, or an array of shape (layers, radial bins)
+    if r_centers.ndim == 2: r_centers = r_centers[lidx]
     fig, ax = plt.subplots(figsize=(6.5, 6))
     for cat in categories:
         mean, err = densities[cat][0][lidx], densities[cat][1][lidx]
         valid = mean > 0
-        ax.fill_betweenx(r_centers[valid], np.clip(mean - err, 1e-12, None)[valid], (mean + err)[valid],
+        ax.fill_betweenx(r_centers, np.clip(mean - err, 1e-12, None), mean + err, where=valid,
             color=colors[cat], alpha=0.25, linewidth=0)
         ax.plot(np.where(valid, mean, np.nan), r_centers, color=colors[cat], linewidth=1.5, label=labels[cat])
     for r in (LAYER_RMIN[layer], LAYER_RMAX[layer]):
@@ -87,7 +89,8 @@ def plot_all_layers(r_centers, density, layers, outputfile, xlim, rmax, nevents,
     norm = plt.Normalize(layers[0], layers[-1])
     for lidx, layer in enumerate(layers):
         mean = density[lidx]
-        ax.plot(np.where(mean > 0, mean, np.nan), r_centers, color=cmap(norm(layer)), linewidth=1)
+        r = r_centers[lidx] if r_centers.ndim == 2 else r_centers
+        ax.plot(np.where(mean > 0, mean, np.nan), r, color=cmap(norm(layer)), linewidth=1)
     style_density_axes(ax, xlim=xlim, rmax=rmax, quantity=quantity)
     sm = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
     cbar = fig.colorbar(sm, ax=ax)
