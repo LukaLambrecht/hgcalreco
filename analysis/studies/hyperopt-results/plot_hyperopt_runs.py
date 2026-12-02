@@ -71,8 +71,8 @@ if __name__=='__main__':
     parser.add_argument('--flat_sort', default=['average', 'chronological'], nargs='+', choices=list(FLAT_SORTS.keys()),
         help='Sorting(s) of the trials (one plot per sorting; default: by the average of purity and efficiency,'
             + ' and chronological)')
-    parser.add_argument('--plots', default=['metrics', 'metric_changes', 'lc', 'combined'], nargs='+',
-        choices=['metrics', 'metric_changes', 'lc', 'combined'],
+    parser.add_argument('--plots', default=['metrics', 'metrics_primary', 'metric_changes', 'lc', 'combined', 'combined_primary'],
+        nargs='+', choices=['metrics', 'metrics_primary', 'metric_changes', 'lc', 'combined', 'combined_primary'],
         help='Plots to make (default: all; all but metrics are relative to the default point,'
             + ' so they are only made if the run has one)')
     parser.add_argument('--fontscale', default=1.3, type=float,
@@ -91,7 +91,7 @@ if __name__=='__main__':
         plots = args.plots
         if not lc['is_default'].any():
             print(f'WARNING: no default point found for {run}; only making the plots that do not need one.')
-            plots = [p for p in plots if p == 'metrics']
+            plots = [p for p in plots if p in ['metrics', 'metrics_primary']]
         points = get_points(lc, truth, events=events, require_default=False)
         rundir_out = os.path.join(outputdir, run)
         os.makedirs(rundir_out, exist_ok=True)

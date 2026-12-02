@@ -25,10 +25,12 @@ Common options: `-i <scan output dir>`, `-g <grids>`, `-t <truth type>`, `-o <ou
     with their changes w.r.t. the default point,
     and the fraction of the truth RecHit energy in LayerClusters and in LayerClusters in TICLCandidates;
 
-  and plots of these vs the scanned parameter: `metrics_vs_param`, `metric_changes_vs_param`, and per subdetector
+  and plots of these vs the scanned parameter: `metrics_vs_param`, `metrics_primary_vs_param` (purity and efficiency
+  of the primary TICLCandidate, i.e. the matched one with the highest efficiency, with those of all matched
+  TICLCandidates for comparison), `metric_changes_vs_param`, and per subdetector
   (`ee`, `hsi`, `hsci`, and `hgcal` for their sum) `lc_vs_param_<subdet>` (LayerCluster quantities) and
   `combined_vs_param_<subdet>` (purity, efficiency normalized to the RecHit energy, and number of LayerClusters,
-  relative to the default point).
+  relative to the default point), and `combined_primary_vs_param_<subdet>` (the same for the primary TICLCandidate).
   With `--flat` (for any grid, including multi-parameter grids), all grid points are shown on a single axis instead,
   sorted by the mean purity, the mean efficiency (normalized to the RecHit energy), their average,
   and the number of LayerClusters

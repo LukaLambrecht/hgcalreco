@@ -19,7 +19,8 @@ Common options: `-i <hyperopt output dir>` (default: the latest 5D HSi run, see 
 - `plot_hyperopt_runs.py`: per run (`-r <runs>`, default all), the flat plots of the grid scans with the trials
   as points, sorted by the average of purity and efficiency and in chronological order
   (`<run>/<plot>_flat_average[_<subdet>].png` and `<run>/<plot>_flat_chronological[_<subdet>].png`, see `--flat_sort`),
-  for the metrics and, relative to the default point, the metric changes, LayerCluster quantities and combined plots
+  for the metrics (`metrics`; and `metrics_primary`: the purity and efficiency of the primary TICLCandidate only,
+  with those of all matched TICLCandidates for comparison) and, relative to the default point, the metric changes, LayerCluster quantities and combined plots (`combined`, and `combined_primary` for the primary TICLCandidate)
   (see `--plots`),
   and a summary table per run (`<run>/summary_<truth type>.csv`, usable with
   `../clue-parameter-sensitivity/plot_param_distributions.py`).

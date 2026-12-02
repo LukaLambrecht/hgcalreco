@@ -37,15 +37,20 @@
 # or <plot>_vs_param_<s> for the plots per subdetector <s>, including hgcal), with <plot>:
 # - lc (per subdetector): the LayerCluster quantities relative to the default point;
 # - metrics: eff_all_tc, eff_all_rechits, pur_all, T_frac and T_tc_frac;
+# - metrics_primary: the purity and efficiency (normalized to the truth RecHit energy) of the primary TICLCandidate
+#   (the matched one with the highest efficiency) only, with pur_all and eff_all_rechits for comparison;
 # - metric_changes: change of the mean w.r.t. the default point, for eff_all_tc, eff_all_rechits
 #   and pur_all (and the mean absolute change per truth object with --show_abs_change);
 # - combined (per subdetector): pur_all, eff_all_rechits and the number of LayerClusters,
-#   all relative to the default point.
+#   all relative to the default point;
+# - combined_primary (per subdetector): the same with the purity and efficiency of the primary TICLCandidate
+#   (with pur_all and eff_all_rechits for comparison).
 # With --flat (for any grid, including multi-parameter grids), all grid points are shown on a single axis instead,
 # sorted by one or more of (see --flat_sort, default all; file names <plot>_flat_<sorting>[_<s>].png):
 # - purity: the mean purity;
 # - efficiency: the mean efficiency normalized to the truth RecHit energy (eff_all_rechits);
 # - average: the average of both;
+# - average_primary: the average of the purity and efficiency of the primary TICLCandidate;
 # - nlc: the number of LayerClusters in the plotted subdetector, or the total number of LayerClusters in HGCAL
 #   (for plots without a subdetector, or if the former does not change over the grid).
 
@@ -89,7 +94,7 @@ PLOT_SUBDETS = SUBDETS + ['hgcal']
 PLOT_SUBDET_LABELS = {**SUBDET_LABELS, 'hgcal': 'HGCAL'}
 
 # metrics (columns of the per-truth-object table that are averaged per grid point)
-METRICS = ['eff_all_tc', 'eff_all_rechits', 'pur_all', 'T_frac', 'T_tc_frac']
+METRICS = ['eff_all_tc', 'eff_all_rechits', 'pur_all', 'T_frac', 'T_tc_frac', 'eff_primary_rechits', 'pur_primary']
 
 # sortings for the flat plots: (function of the points table and the subdetector of the plot (or None),
 # returning the sorting key and the axis label)
@@ -104,6 +109,8 @@ FLAT_SORTS = {
     'purity': lambda p, s: (p['pur_all'], 'mean purity of all matched TICLCandidates'),
     'efficiency': lambda p, s: (p['eff_all_rechits'], 'mean efficiency'),
     'average': lambda p, s: ((p['pur_all'] + p['eff_all_rechits']) / 2, 'avg. of purity and efficiency'),
+    'average_primary': lambda p, s: ((p['pur_primary'] + p['eff_primary_rechits']) / 2,
+        'avg. of purity and efficiency of the primary TICLCandidate'),
     'nlc': _sort_nlc,
     # the order of the points themselves (job number for grid scans, chronological trial number for hyperopt runs;
     # no sorting label: the x-axis title is the name of the points only, see plot_curves)
@@ -187,8 +194,11 @@ def load_job(effdir, truth_type):
     if 'truthe_rechits' not in df_truth.columns:
         raise Exception(f'No truth RecHit energy (truthe_rechits) found in {effdir};'
             + ' this output was made with an older version of calculate_associations.py.')
-    truth = df_truth[['event', 'truth_index', 'eff_sum_tc', 'eff_sum_rechits']].rename(
+    truth = df_truth[['event', 'truth_index', 'eff_sum_tc', 'eff_sum_rechits', 'eff_primary_rechits', 'pur_primary']].rename(
         columns={'eff_sum_tc': 'eff_all_tc', 'eff_sum_rechits': 'eff_all_rechits'})
+    # primary TICLCandidate (the matched one with the highest efficiency): no purity without a matched TICLCandidate
+    # (stored as 0), as for the combined purity
+    truth.loc[df_truth['ntc'].values == 0, 'pur_primary'] = np.nan
     # combined purity of all matched TICLCandidates (energy-weighted average, see above)
     truth = truth.merge(get_combined_purity(df_tc), on=['event', 'truth_index'], how='left')
     E = df_truth['truthe_rechits'].values
@@ -485,6 +495,21 @@ def plot_grid(points, truth_type, outputdir, show_abs_change=False, flat=False, 
     ]
     plots.append(dict(curves=curves, ylabel='Mean value', name='metrics', axis='fraction',
         legend=metric_legend, markersize=4))
+    # metrics of the primary TICLCandidate only (the matched one with the highest efficiency),
+    # with those of all matched TICLCandidates for comparison
+    curves = [
+        dict(column='pur_primary', err='pur_primary_err', label=f'Purity of the primary TICLCandidate w.r.t. {tlabel}',
+            color=colors['pur_all'][0], linestyle='-', marker='o'),
+        dict(column='eff_primary_rechits', err='eff_primary_rechits_err',
+            label=f'{tlabel} efficiency w.r.t. the primary TICLCandidate,\nnormalized to the {tlabel} energy in RecHits',
+            color=colors['eff_all_rechits'][0], linestyle='-', marker='o'),
+        dict(column='pur_all', err=None, label=pur_label + ' (for comparison)',
+            color=colors['pur_all'][1], linestyle='--', marker=None),
+        dict(column='eff_all_rechits', err=None, label=eff_labels['eff_all_rechits'] + ' (for comparison)',
+            color=colors['eff_all_rechits'][1], linestyle='--', marker=None),
+    ]
+    plots.append(dict(curves=curves, ylabel='Mean value', name='metrics_primary', axis='fraction',
+        legend=metric_legend, markersize=4))
     # metric changes
     curves = []
     for m, label in [('eff_all_tc', eff_labels['eff_all_tc']), ('eff_all_rechits', eff_labels['eff_all_rechits']),
@@ -507,6 +532,24 @@ def plot_grid(points, truth_type, outputdir, show_abs_change=False, flat=False, 
                 color='#8e44ad', linestyle='--', marker='D'),
         ]
         plots.append(dict(curves=curves, ylabel='Value relative to default parameters', name='combined',
+            axis='ratio', subdet=s, legend=dict(fontsize=7, handlelength=4)))
+    # same for the primary TICLCandidate, with the combined purity and efficiency for comparison
+    for s in PLOT_SUBDETS:
+        curves = [
+            dict(column='rel_pur_primary', err='rel_pur_primary_err',
+                label=f'Purity of the primary TICLCandidate w.r.t. {tlabel}', color=colors['pur_all'][0],
+                linestyle='-', marker='o'),
+            dict(column='rel_eff_primary_rechits', err='rel_eff_primary_rechits_err',
+                label=f'{tlabel} efficiency w.r.t. the primary TICLCandidate,\nnormalized to the {tlabel} energy in RecHits',
+                color=colors['eff_all_rechits'][0], linestyle='-', marker='s'),
+            dict(column=f'rel_nlc_{s}', err=f'rel_nlc_{s}_err', label=f'Number of LayerClusters in {PLOT_SUBDET_LABELS[s]}',
+                color='#8e44ad', linestyle='--', marker='D'),
+            dict(column='rel_pur_all', err=None, label=pur_label + ' (for comparison)',
+                color=colors['pur_all'][1], linestyle='--', marker=None),
+            dict(column='rel_eff_all_rechits', err=None, label=eff_labels['eff_all_rechits'] + ' (for comparison)',
+                color=colors['eff_all_rechits'][1], linestyle='--', marker=None),
+        ]
+        plots.append(dict(curves=curves, ylabel='Value relative to default parameters', name='combined_primary',
             axis='ratio', subdet=s, legend=dict(fontsize=7, handlelength=4)))
 
     if names is not None: plots = [plot for plot in plots if plot['name'] in names]
