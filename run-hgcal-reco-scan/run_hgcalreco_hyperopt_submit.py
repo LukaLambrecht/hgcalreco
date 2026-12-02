@@ -10,6 +10,7 @@ sys.path.append(topdir)
 from tools.jobtools import get_cmssw
 import tools.condortools as ct
 from tools.hgcalrecotools import TC_METRICS, DEFAULT_TC_METRIC
+from prepare_inputs import add_performance_args, get_performance_context
 
 
 if __name__=='__main__':
@@ -75,6 +76,7 @@ if __name__=='__main__':
         help='Requested memory in MB. The re-reco + efficiency calculation pipeline'
              ' can need substantially more than the site default (a few GB even for'
              ' --do_tc_level alone), so this defaults higher than a typical condor job.')
+    add_performance_args(parser, in_job=True)
     args = parser.parse_args()
 
     # parse tag
@@ -114,11 +116,15 @@ if __name__=='__main__':
     if not os.path.exists(args.workdir):
         os.makedirs(args.workdir)
 
+    # performance options (see speedup-notes.md), and the input files to use
+    # (the prepared pre-step files with --prepared)
+    performance_context, inputfiles = get_performance_context(args, grid)
+
     # make full context
     context = {
         "topdir": topdir,
         "template": args.config,
-        "inputfiles": args.inputfiles,
+        "inputfiles": inputfiles,
         "max_events": args.max_events,
         "process_per_file": not args.no_per_file,
         "globaltag": args.globaltag,
@@ -130,7 +136,8 @@ if __name__=='__main__':
         "metric": args.metric,
         "efficiency_gen_level": args.gen_level,
         "efficiency_do_composition": args.do_composition,
-        "efficiency_recalculate": False
+        "efficiency_recalculate": False,
+        **performance_context,
     }
 
     # write all required files to working directory
@@ -168,7 +175,8 @@ if __name__=='__main__':
     if os.path.exists(jobdescriptor) and not args.overwrite:
         raise Exception('Not yet implemented: job descriptor already exists.')
     ct.makeJobDescription(jobdescriptor, '$(script)', doqueue=False,
-        proxy=args.proxy, jobflavour=args.job_flavour, mem=args.request_memory)
+        proxy=args.proxy, jobflavour=args.job_flavour, mem=args.request_memory,
+        cpus=args.nthreads, disk=(25000000 if args.prepare_in_job else 10000000))
     with open(jobdescriptor, 'a') as f:
         f.write('queue script from(\n')
         for exe in exes: f.write(f'    {exe}\n')

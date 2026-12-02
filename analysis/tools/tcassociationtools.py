@@ -165,7 +165,8 @@ def get_mapping(association_matrix, threshold=None, exclude_empty=False, candida
     '''
     Calculate a unique mapping between CaloParticles and TICLCandidates.
 
-    The association matrix is expected to have shape (ncp, ntc). Returns:
+    The association matrix is expected to have shape (ncp, ntc), as a dense numpy array or a scipy.sparse array
+    (e.g. from truthbranchtools.py::get_ticl_candidate_matrices_sparse; same result). Returns:
     - tc_ids: list of length ncp, each element containing TICLCandidate indices
       mapped to that CaloParticle.
     - cp_ids: array of length ntc containing the mapped CaloParticle index for
@@ -182,14 +183,23 @@ def get_mapping(association_matrix, threshold=None, exclude_empty=False, candida
     # those candidates keep a purity of zero and should be interpreted as having
     # no truth overlap, not as physically matched to CP 0.
     ncp, ntc = association_matrix.shape
-    cp_ids = np.argmax(association_matrix, axis=0).astype(int)
+    is_sparse = hasattr(association_matrix, 'tocsc')
+    if is_sparse:
+        # (sparse argmax: like the dense one, the first maximum, and index 0 for all-zero columns,
+        #  given non-negative entries with sorted indices)
+        association_matrix = association_matrix.tocsc()
+        association_matrix.sort_indices()
+        cp_ids = np.asarray(association_matrix.argmax(axis=0)).ravel().astype(int)
+    else:
+        cp_ids = np.argmax(association_matrix, axis=0).astype(int)
 
     # Optional score threshold. This is intentionally separate from
     # exclude_empty: a non-empty candidate with zero truth overlap can be kept in
     # the output by using threshold=None, while truly empty candidates can still
     # be removed below.
     if threshold is not None:
-        scores = association_matrix[cp_ids, range(ntc)]
+        if is_sparse: scores = association_matrix.max(axis=0).toarray().ravel() if ntc > 0 else np.zeros(0)
+        else: scores = association_matrix[cp_ids, range(ntc)]
         mask = (scores < threshold).astype(bool)
         cp_ids[mask] = -1
 
@@ -208,8 +218,10 @@ def get_mapping(association_matrix, threshold=None, exclude_empty=False, candida
 
     # Build the reverse view: for each CP, list all TICLCandidates whose best
     # purity match points to that CP.
-    tc_ids = []
-    for cp_idx in range(ncp):
-        tc_ids.append(np.nonzero(cp_ids == cp_idx)[0])
+    # (equivalent to [np.nonzero(cp_ids == cp_idx)[0] for cp_idx in range(ncp)], but without a loop over all
+    #  TICLCandidates per CP, which is slow with O(10k) truth objects in pileup)
+    order = np.argsort(cp_ids, kind='stable')
+    bounds = np.searchsorted(cp_ids[order], np.arange(ncp + 1))
+    tc_ids = [order[bounds[cp_idx]:bounds[cp_idx + 1]] for cp_idx in range(ncp)]
 
     return tc_ids, cp_ids

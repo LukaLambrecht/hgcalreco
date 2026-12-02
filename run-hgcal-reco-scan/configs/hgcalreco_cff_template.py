@@ -50,6 +50,23 @@ process.maxEvents = cms.untracked.PSet(input = cms.untracked.int32(int('TEMPLATE
 # and the CaloParticle/SimCluster chain takes about 2/3 of the processing time in PU200 samples.
 useCaloTruth = TEMPLATE_CALO_TRUTH
 
+# Performance options (see run-hgcal-reco-scan/speedup-notes.md; the defaults in tools/hgcalrecotools.py::build_config
+# reproduce the original behaviour):
+# - numberOfThreads: number of threads (and streams) of cmsRun
+#   (note: with several threads, the events can be written in a different order than in the input).
+# - inputIsPreClue: the input files are outputs of run-hgcal-reco-scan/prepare_inputs.py, which contain the EE and HSci
+#   LayerClusters (independent of the HSi CLUE parameters), so these are not recomputed here
+#   (only valid if no EE or HSci LayerCluster parameters are changed).
+# - slimOutput: only store the products read by analysis/efficiency/calculate_associations.py (without the truth graph,
+#   which is then read from a truth cache instead, see analysis/efficiency/make_truth_cache.py), and only run the
+#   truth graph Trackster associations for the TICLCandidates (the only ones read); modules whose products are neither
+#   stored nor used do not run. Not used together with useCaloTruth.
+numberOfThreads = int('TEMPLATE_NTHREADS')
+inputIsPreClue = TEMPLATE_PRECLUE
+slimOutput = TEMPLATE_SLIM_OUTPUT and not useCaloTruth
+process.options.numberOfThreads = numberOfThreads
+process.options.numberOfStreams = 0
+
 ########################
 # Run basic HGCAL reco #
 ########################
@@ -89,6 +106,11 @@ process.hgcalLayerClusterTask = cms.Task(
 )
 if hasattr(process, "hgcalLayerClustersHFNose"):
     process.hgcalLayerClusterTask.add(process.hgcalLayerClustersHFNose)
+if inputIsPreClue:
+    # EE and HSci LayerClusters from the input (see above)
+    process.hgcalLayerClusterTask.remove(process.hgcalLayerClustersEE)
+    process.hgcalLayerClusterTask.remove(process.hgcalLayerClustersHSci)
+    del process.hgcalLayerClustersEE, process.hgcalLayerClustersHSci
 process.hgcalLayerClusterSequence = cms.Sequence(process.hgcalLayerClusterTask)
 process.iterTICLSequence = cms.Sequence(process.iterTICLTask)
 process.hgcal_step = cms.Path(
@@ -277,7 +299,7 @@ useTruthGraph = input_has_truth_graph(str(process.source.fileNames[0]))
 print(f'Truth graph found in input: {useTruthGraph}')
 
 # Trackster collections (from this re-reco process) to associate to truth Branches
-truthGraphTracksterCollections = ["ticlTrackstersCLUE3DHigh", "ticlCandidate"]
+truthGraphTracksterCollections = ["ticlTrackstersCLUE3DHigh", "ticlCandidate"] if not slimOutput else ["ticlCandidate"]
 # Whether to also associate the LayerClusters to truth Branches
 # (with a custom producer, see cmssw_packages/HGCalCustomization/HGCalAssociations)
 truthGraphLayerClusters = True
@@ -394,4 +416,19 @@ if useCaloTruth:
         "keep *_mix_MergedCaloTruth_*",
     ])
 
+if slimOutput:
+    # only the products read by calculate_associations.py (see analysis/configs/input_config_customreco_*.json),
+    # without the truth graph (see above)
+    process.out.outputCommands = cms.untracked.vstring(
+        "drop *",
+        f"keep *_hgcalMergeLayerClusters_*_{processName}",
+        f"keep *_ticlCandidate_*_{processName}",
+        f"keep *_pfTICL_*_{processName}",
+        f"keep *_flattenHgcalMergeLayerClustersRecoToTruthFixed_*_{processName}",
+        f"keep *_flattenHgcalMergeLayerClustersTruthToReco_*_{processName}",
+        f"keep *_flattenTiclCandidateRecoToTruthFixed_*_{processName}",
+    )
+# faster (de)compression than the default (larger files, but these are temporary)
+process.out.compressionAlgorithm = cms.untracked.string("LZ4")
+process.out.compressionLevel = cms.untracked.int32(4)
 process.outpath = cms.EndPath(process.out)

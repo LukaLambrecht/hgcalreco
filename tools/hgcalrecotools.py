@@ -53,7 +53,9 @@ def build_config(template, params, context, extra_modifiers=None):
     - template: template cmsRun config in string format.
     - params: dict of the form {parameter name: {"value": parameter value, "mod": modifier string}}.
     - context: dict with extra info (inputfiles, max_events, globaltag, geometry, era,
-      and optionally calo_truth and/or efficiency_gen_level, see uses_calo_truth).
+      and optionally calo_truth and/or efficiency_gen_level, see uses_calo_truth,
+      and the performance options nthreads (default 1), preclue (default False) and slim_output (default False),
+      see run-hgcal-reco-scan/configs/hgcalreco_cff_template.py and run-hgcal-reco-scan/speedup-notes.md).
     - extra_modifiers: optional string with additional config modifications
       (e.g. the content of a modifier file), added after the parameter modifiers.
     Returns the cmsRun config in string format.
@@ -71,6 +73,17 @@ def build_config(template, params, context, extra_modifiers=None):
     config = config.replace('TEMPLATE_ERA_IMPORT', f'from Configuration.Eras.Era_{era}_cff import {era}')
     config = config.replace('TEMPLATE_ERA', era)
     config = config.replace('TEMPLATE_CALO_TRUTH', str(uses_calo_truth(context)))
+
+    # performance options (only in templates that support them; an error if requested for other templates)
+    options = {
+        'TEMPLATE_NTHREADS': (str(int(context.get("nthreads", 1))), "1"),
+        'TEMPLATE_PRECLUE': (str(bool(context.get("preclue", False))), "False"),
+        'TEMPLATE_SLIM_OUTPUT': (str(bool(context.get("slim_output", False))), "False"),
+    }
+    for placeholder, (value, default) in options.items():
+        if placeholder in config: config = config.replace(placeholder, value)
+        elif value != default:
+            raise Exception(f'The template does not support {placeholder} (requested value: {value}).')
 
     # specific parameter modifiers (and optional extra modifiers)
     modifiers = [val["mod"].replace("VALUE", str(val["value"])) for val in params.values()]
@@ -111,8 +124,11 @@ def _run_logged(cmd, cwd, logpath, description, append=False, header=None):
     return error_msg
 
 
-def get_efficiency_command(context, inputfile, outputdir):
-    """Build the command for the efficiency calculation (see analysis/efficiency/calculate_associations.py)."""
+def get_efficiency_command(context, inputfile, outputdir, truth_cache=None):
+    """
+    Build the command for the efficiency calculation (see analysis/efficiency/calculate_associations.py).
+    truth_cache: optional list of truth cache files for the input (see analysis/efficiency/make_truth_cache.py).
+    """
     cmd = ([
         "python3",
         context["efficiency_script"],
@@ -133,6 +149,7 @@ def get_efficiency_command(context, inputfile, outputdir):
     cmd += ["--gen_level"] + gen_levels
     # composition of TICLCandidates and truth objects per subdetector (see calculate_associations.py)
     if context.get("efficiency_do_composition", False): cmd.append("--do_composition")
+    if truth_cache is not None and len(truth_cache) > 0: cmd += ["--truth_cache"] + list(truth_cache)
     return cmd
 
 
@@ -265,7 +282,13 @@ def run_local_evaluation(params, context,
         # run efficiency calculation
         # (for the processing per input file: into a temporary output directory, combined below)
         unit_outputdir = os.path.join(unit_rundir, "efficiency") if per_file else outputdir
-        cmd = get_efficiency_command(context, "hgcalreco_out.root", unit_outputdir)
+        # (truth caches for the input files of this unit, see context["truth_cache"]: input file -> cache file)
+        truth_cache = [context["truth_cache"][f] for f in unit if f in context.get("truth_cache", {})]
+        # (the slim output does not contain the truth graph; not used together with the CaloParticle/SimCluster truth)
+        if context.get("slim_output", False) and not uses_calo_truth(context) and len(truth_cache) < len(unit):
+            return {"loss": 1e6, "status": "fail",
+                    "error": f"slim_output needs a truth cache for each input file (missing for some of {unit})."}
+        cmd = get_efficiency_command(context, "hgcalreco_out.root", unit_outputdir, truth_cache=truth_cache)
         error = _run_logged(cmd, unit_rundir, efficiency_log_path, "Efficiency calculation",
             append=(idx > 0), header=header)
         if error is not None:

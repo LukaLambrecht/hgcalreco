@@ -42,6 +42,31 @@ with identical truth-graph-based results.
 The output files keep mentioning the truth type explicitly (e.g. `metrics_tc_truthbranch-signal.parquet`).
 
 
+### Performance options (December 2026)
+
+See `speedup-notes.md` for the measurements (about 4 times faster per trial with all options, identical results).
+In both submit scripts:
+- `--nthreads` (default 4): number of threads of cmsRun per trial, and number of requested CPUs per job.
+  With several threads, the events can be written in a different order than in the input; the efficiency outputs
+  therefore also contain `run`, `lumi` and `event_number`, and the analysis tools match events between trials on those
+  (see `analysis/tools/compositiontools.py::read_metrics_parquet`).
+- `--prepared <dir>`: use prepared inputs, made once per input file with `prepare_inputs.py`
+  (e.g. `python3 prepare_inputs.py -i <production dir>/file_0.root -o <production dir>/prepared_hsi --proxy <proxy> --submit`):
+  - `<name>_preclue.root`: the EE and HSci LayerClusters (which do not depend on the HSi CLUE parameters) computed once
+    and stored with a slimmed copy of the input; the trials read these files instead of the input files
+    and only run the HSi LayerClusters and everything after them (only for grids of HSi parameters, which is checked);
+  - `<name>_truthcache.parquet`: the truth cache (see `analysis/efficiency/make_truth_cache.py`), used in the
+    efficiency calculation instead of reading the truth graph;
+  - with these, the re-reco output only contains the products needed for the efficiency calculation
+    (`--no_slim_output` to store the full output).
+- `--prepare_in_job` (hyperopt only): the same as `--prepared`, but the inputs are prepared at the start of each job
+  in its local scratch directory (about 10-15 min per 100-event input file with 4 threads, i.e. a few % of a 15 h job;
+  log in `prepare.log` of each run), so nothing is stored on EOS and the trials read from local disk.
+  Not useful for grid scans (one short trial per job); use `--prepared` there.
+- Independently of these options, the efficiency calculation uses sparse TICLCandidate - truth matrices,
+  and the re-reco output is written with LZ4 compression.
+
+
 ### Hyperopt runs
 
 `run_hgcalreco_hyperopt_submit.py` runs a hyperopt (TPE) optimization of the re-reco parameters instead of a grid scan,

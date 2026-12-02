@@ -54,10 +54,12 @@ from tools.compositiontools import get_ticl_candidate_composition
 from tools.compositiontools import get_event_layercluster_summary
 from tools.compositiontools import get_truth_composition
 from tools.truthbranchtools import prune_truth
+from tools.truthbranchtools import TruthCache, get_pruned_partition_from_cache
 from tools.truthbranchtools import get_shared_energy_matrix
 from tools.truthbranchtools import get_matrices_from_shared_energy
 from tools.truthbranchtools import get_purity_matrix_from_scores
 from tools.truthbranchtools import get_ticl_candidate_matrices
+from tools.truthbranchtools import get_ticl_candidate_matrices_sparse
 from tools.truthbranchtools import get_truth_rechit_energies
 
 
@@ -322,6 +324,11 @@ def calculate_tc_event_metrics(collections, caloparticles,
         tc_ts_indices, pur_matrix, eff_matrix, eventid=eventid, cp_selected_ids=cp_selected_ids)
 
 
+def _dense(values):
+    '''Entries of a dense or scipy.sparse matrix (see get_ticl_candidate_matrices_sparse) as a numpy array.'''
+    return values.toarray() if hasattr(values, 'toarray') else np.asarray(values)
+
+
 def _calculate_tc_event_metrics_from_matrices(ticlcandidates, caloparticles,
         tc_ts_indices, pur_matrix, eff_matrix,
         eventid = 0,
@@ -340,7 +347,7 @@ def _calculate_tc_event_metrics_from_matrices(ticlcandidates, caloparticles,
     def column(name, key): return name if key is None else f'{name}_{key}'
     def get_eff(key, truth_ids, tc_ids):
         matrix, factor = eff_matrices[key]
-        values = matrix[truth_ids, tc_ids]
+        values = _dense(matrix[truth_ids, tc_ids])
         return values if factor is None else values * factor[truth_ids]
     eff_matrix = list(eff_matrices.values())[0][0]
 
@@ -379,7 +386,7 @@ def _calculate_tc_event_metrics_from_matrices(ticlcandidates, caloparticles,
     #print('  - Found following numbers of ticlcandidates per caloparticle: ' + str([len(el) for el in cptotc_ids]))
 
     # get the purity and efficiency of ticlcandidates with a match
-    tc_pur = pur_matrix[linked_tc_cp_ids, linked_tc_ids]
+    tc_pur = _dense(pur_matrix[linked_tc_cp_ids, linked_tc_ids])
 
     # get other relevant variables
     tc_caloparticle_pt = np.array([caloparticles[int(idx)].pt() for idx in linked_tc_cp_ids])
@@ -426,13 +433,13 @@ def _calculate_tc_event_metrics_from_matrices(ticlcandidates, caloparticles,
         tc_ids = cptotc_ids[cp_idx]
         cp_tc_ntc[pos] = len(tc_ids)
         if len(tc_ids) > 0:
-            this_cp_eff = eff_matrix[cp_idx, tc_ids]
+            this_cp_eff = _dense(eff_matrix[cp_idx, tc_ids])
             primary_idx = np.argmax(this_cp_eff)
             primary_tc_id = tc_ids[primary_idx]
             cp_tc_primary_tc_index[pos] = primary_tc_id
-            cp_tc_pur_primary[pos] = pur_matrix[cp_idx, primary_tc_id]
+            cp_tc_pur_primary[pos] = float(pur_matrix[cp_idx, primary_tc_id])
             for key in eff_matrices:
-                cp_tc_eff_primary[key][pos] = get_eff(key, cp_idx, primary_tc_id)
+                cp_tc_eff_primary[key][pos] = float(get_eff(key, cp_idx, primary_tc_id))
                 cp_tc_eff_sum[key][pos] = np.sum(get_eff(key, cp_idx, np.asarray(tc_ids)))
 
     df_cp_tc = pd.DataFrame.from_dict({
@@ -458,6 +465,11 @@ if __name__=='__main__':
     parser.add_argument('-i', '--inputfiles', required=True, nargs='+')
     parser.add_argument('-o', '--outputdir', default='output_test')
     parser.add_argument('-n', '--nentries', default=-1, type=int)
+    parser.add_argument('--truth_cache', default=None, nargs='+',
+        help='Truth cache file(s) for the input file(s) (see make_truth_cache.py): use the cached truth level partitions'
+             ' instead of reading the truth graph (faster; the input then does not need to contain the truth graph)')
+    parser.add_argument('--dense_matrices', default=False, action='store_true',
+        help='Use dense instead of sparse TICLCandidate - truth Branch matrices (slower; for validation)')
     parser.add_argument('-r', '--recalculate', default=False, action='store_true')
     parser.add_argument('--input_config', default=None, nargs='+')
     parser.add_argument('--input_config_type', default='centralreco', choices=['centralreco', 'customreco'])
@@ -539,6 +551,10 @@ if __name__=='__main__':
     need_simclusters = 'sc' in gen_levels and (args.do_lc_level or args.do_tc_level)
     if not need_simclusters:
         exclude.append('simclusters')
+    truth_cache = None
+    if args.truth_cache is not None and len(branch_levels) > 0:
+        truth_cache = TruthCache(args.truth_cache)
+        exclude.append('truthgraph')
     reader = Reader(input_configs, exclude=exclude)
 
     # loop over input files
@@ -554,6 +570,12 @@ if __name__=='__main__':
     n_empty_tstoscsimts_events = 0
     dfs_branch = {level: {'lc': [], 'truth_lc': [], 'tc': [], 'truth_tc': []} for level in branch_levels}
     event_lc_rows = []
+    event_numbers = {}
+    def with_event_numbers(df):
+        '''Add the run, lumi and event number (columns run, lumi, event_number) of each row's event.'''
+        if 'event' not in df.columns or len(df) == 0: return df
+        numbers = np.array([event_numbers.get(int(e), (-1, -1, -1)) for e in df['event'].values], dtype=np.int64)
+        return df.assign(run=numbers[:, 0], lumi=numbers[:, 1], event_number=numbers[:, 2])
 
     def add_tc_composition(df_tc, tc_composition):
         '''Add the TICLCandidate composition columns to a TICLCandidate-level dataframe.'''
@@ -585,6 +607,11 @@ if __name__=='__main__':
             # make a unique event identifier
             # (note: only unique within one output file, not across files!)
             eventid = file_idx*1000000 + event_idx
+            # (the run, lumi and event number of each event are added to the outputs, see with_event_numbers;
+            #  unlike the event index, they do not depend on the order of the events in the input file,
+            #  which can differ between re-recos of the same events with multiple threads)
+            aux = event.eventAuxiliary()
+            event_numbers[eventid] = (int(aux.run()), int(aux.luminosityBlock()), int(aux.event()))
        
             # read the collections for this event
             collections = reader.read_event(event)
@@ -688,13 +715,22 @@ if __name__=='__main__':
 
             # calculate layercluster and/or ticl candidate to truth branch associations
             for level in branch_levels:
-                graph = collections['truthgraph']
-                truth, truth_selected_ids = get_level_partition(graph, TRUTH_BRANCH_LEVELS[level])
                 # keep only truth objects that are selected or share energy with a reco object
                 branch_id_arrays = []
                 if args.do_lc_level: branch_id_arrays.append(collections['lctobranch_branchids'])
                 if args.do_tc_level: branch_id_arrays.append(collections['tctobranch_branchids'])
-                truth, truth_selected_ids = prune_truth(truth, truth_selected_ids, *branch_id_arrays)
+                if truth_cache is not None:
+                    # (same result as below, from the truth cache, matched by run, lumi and event number)
+                    aux = event.eventAuxiliary()
+                    rows = truth_cache.get(aux.run(), aux.luminosityBlock(), aux.event(), TRUTH_BRANCH_LEVELS[level])
+                    if rows is None:
+                        raise Exception(f'Event {aux.run()}:{aux.luminosityBlock()}:{aux.event()} (level {level})'
+                                        f' not found in truth cache {args.truth_cache}.')
+                    truth, truth_selected_ids = get_pruned_partition_from_cache(rows, *branch_id_arrays)
+                else:
+                    graph = collections['truthgraph']
+                    truth, truth_selected_ids = get_level_partition(graph, TRUTH_BRANCH_LEVELS[level])
+                    truth, truth_selected_ids = prune_truth(truth, truth_selected_ids, *branch_id_arrays)
                 if args.do_lc_level:
                     layerclusters = collections['layerclusters']
                     lc_layers = np.array([get_layercluster_layer(lc) if len(lc.hitsAndFractions()) > 0 else -1
@@ -720,7 +756,9 @@ if __name__=='__main__':
                         collections['branchtolc_lcids'], collections['branchtolc_sharedenergyfraction'])
                     ticlcandidates = collections['ticlcandidates_merge']
                     tc_ts_indices = get_all_ticl_candidate_trackster_indices(ticlcandidates)
-                    pur_matrix, eff_matrix = get_ticl_candidate_matrices(ticlcandidates, tc_ts_indices,
+                    # (sparse matrices by default: much faster in pileup, same values up to rounding)
+                    get_matrices = get_ticl_candidate_matrices if args.dense_matrices else get_ticl_candidate_matrices_sparse
+                    pur_matrix, eff_matrix = get_matrices(ticlcandidates, tc_ts_indices,
                         collections['tctobranch_tsids'], collections['tctobranch_branchids'],
                         collections['tctobranch_sharedenergy'], truth, truth_energies)
                     df_tc_b, df_b_tc, _ = calculate_tc_event_metrics(collections, truth,
@@ -854,23 +892,23 @@ if __name__=='__main__':
     tc_output = os.path.join(args.outputdir, 'metrics_tc_cp.parquet')
     cp_tc_output = os.path.join(args.outputdir, 'metrics_cp_tc.parquet')
     if args.do_lc_level and 'cp' in gen_levels:
-        df_lc.to_parquet(lc_output)
-        df_cp.to_parquet(cp_lc_output)
+        with_event_numbers(df_lc).to_parquet(lc_output)
+        with_event_numbers(df_cp).to_parquet(cp_lc_output)
     if args.do_tc_level and 'cp' in gen_levels:
-        df_tc.to_parquet(tc_output)
-        df_cp_tc.to_parquet(cp_tc_output)
+        with_event_numbers(df_tc).to_parquet(tc_output)
+        with_event_numbers(df_cp_tc).to_parquet(cp_tc_output)
     if args.do_lc_level and 'sc' in gen_levels:
         lc_sc_output = os.path.join(args.outputdir, 'metrics_lc_sc.parquet')
         sc_lc_output = os.path.join(args.outputdir, 'metrics_sc_lc.parquet')
-        df_lc_sc.to_parquet(lc_sc_output)
-        df_sc_lc.to_parquet(sc_lc_output)
+        with_event_numbers(df_lc_sc).to_parquet(lc_sc_output)
+        with_event_numbers(df_sc_lc).to_parquet(sc_lc_output)
     if args.do_tc_level and 'sc' in gen_levels:
         tc_sc_output = os.path.join(args.outputdir, 'metrics_tc_sc.parquet')
         sc_tc_output = os.path.join(args.outputdir, 'metrics_sc_tc.parquet')
-        df_tc_sc.to_parquet(tc_sc_output)
-        df_sc_tc.to_parquet(sc_tc_output)
+        with_event_numbers(df_tc_sc).to_parquet(tc_sc_output)
+        with_event_numbers(df_sc_tc).to_parquet(sc_tc_output)
     if args.do_composition:
-        pd.DataFrame(event_lc_rows).to_parquet(os.path.join(args.outputdir, 'metrics_event_lc.parquet'))
+        with_event_numbers(pd.DataFrame(event_lc_rows)).to_parquet(os.path.join(args.outputdir, 'metrics_event_lc.parquet'))
     branch_outputs = {}
     for level in branch_levels:
         for key, reco in [('lc', 'lc'), ('tc', 'tc')]:
@@ -880,8 +918,8 @@ if __name__=='__main__':
             df_truth = pd.concat(dfs_truth) if len(dfs_truth) > 0 else pd.DataFrame()
             reco_output = os.path.join(args.outputdir, f'metrics_{reco}_{level}.parquet')
             truth_output = os.path.join(args.outputdir, f'metrics_{level}_{reco}.parquet')
-            df_reco.to_parquet(reco_output)
-            df_truth.to_parquet(truth_output)
+            with_event_numbers(df_reco).to_parquet(reco_output)
+            with_event_numbers(df_truth).to_parquet(truth_output)
             branch_outputs[(level, reco)] = (reco_output, truth_output)
 
     if args.make_plots:

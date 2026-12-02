@@ -58,6 +58,14 @@ class TruthParticle(object):
         self._pdgid = int(particle.pdgId())
         self.is_signal = bool(particle.isSignal())
 
+    @classmethod
+    def from_values(cls, pid, pt, eta, phi, energy, pdgid, is_signal):
+        '''Construct from stored values (e.g. from a truth cache, see get_truth_cache_rows).'''
+        t = cls.__new__(cls)
+        t.id, t._pt, t._eta, t._phi, t._energy = int(pid), float(pt), float(eta), float(phi), float(energy)
+        t._pdgid, t.is_signal = int(pdgid), bool(is_signal)
+        return t
+
     def pt(self): return self._pt
     def eta(self): return self._eta
     def phi(self): return self._phi
@@ -206,6 +214,56 @@ def get_matrices_from_shared_energy(shared, reco_groups=None):
     return pur_matrix, eff_matrix
 
 
+def _divide_sparse(shared, denominators, axis):
+    '''
+    Divide each stored entry of a sparse (CSC) matrix by denominators[row] (axis=0) or denominators[col] (axis=1),
+    with entries with a non-positive denominator set to 0 (as np.divide with where=... > 0 in the dense version).
+    '''
+    shared = shared.tocsc()
+    cols = np.repeat(np.arange(shared.shape[1]), np.diff(shared.indptr))
+    den = denominators[shared.indices] if axis == 0 else denominators[cols]
+    data = np.divide(shared.data, den, out=np.zeros_like(shared.data), where=den > 0)
+    result = shared.copy()
+    result.data = data
+    return result
+
+
+def get_ticl_candidate_matrices_sparse(ticlcandidates, tc_ts_indices, ts_ids, branch_ids, shared_energies, truth,
+        truth_energies):
+    '''
+    Sparse version of get_ticl_candidate_matrices (same arguments and return values, but with the purity and
+    efficiency matrices as scipy.sparse CSC arrays): the dense (ntruth, ntc) matrices are very large in PU200
+    events (O(10k) truth objects x O(2k) TICLCandidates), while only O(0.5%) of the entries are non-zero.
+    The values are the same as in the dense version (bitwise identical in tests on PU200 events; in principle they could
+    differ by floating-point rounding, since the summation order is different).
+    '''
+    from scipy import sparse
+    ntruth, ntc = len(truth), len(ticlcandidates)
+    nts = 0 if len(ts_ids) == 0 else int(np.max(ts_ids)) + 1
+    nts = max([nts] + [max(indices) + 1 for indices in tc_ts_indices if len(indices) > 0])
+    # Trackster - truth shared energies (entries for Branches that are not in truth are ignored)
+    index = {t.id: idx for idx, t in enumerate(truth)}
+    truth_idx = np.array([index.get(int(b), -1) for b in branch_ids], dtype=int)
+    keep = (truth_idx >= 0)
+    ts_shared = sparse.coo_array((np.asarray(shared_energies, dtype=float)[keep],
+        (truth_idx[keep], np.asarray(ts_ids, dtype=int)[keep])), shape=(ntruth, nts)).tocsr()
+    # sum over the constituent Tracksters of each TICLCandidate (membership matrix of shape (nts, ntc))
+    member_ts = np.array([int(i) for indices in tc_ts_indices for i in indices], dtype=int)
+    member_tc = np.repeat(np.arange(ntc), [len(indices) for indices in tc_ts_indices])
+    membership = sparse.coo_array((np.ones(len(member_ts)), (member_ts, member_tc)), shape=(nts, ntc)).tocsr()
+    tc_shared = (ts_shared @ membership).tocsc()
+    tc_shared.sum_duplicates()
+    tc_shared.sort_indices()
+    truth_energy_in_tcs = np.asarray(tc_shared.sum(axis=1)).ravel()
+    reco_total = np.asarray(tc_shared.sum(axis=0)).ravel()
+    pur_matrix = _divide_sparse(tc_shared, reco_total, axis=1)
+    eff_matrix = _divide_sparse(tc_shared, truth_energy_in_tcs, axis=0)
+    truth_energies = np.nan_to_num(np.asarray(truth_energies, dtype=float), nan=0.)
+    rechits_factor = np.divide(truth_energy_in_tcs, truth_energies,
+        out=np.zeros_like(truth_energies), where=truth_energies > 0)
+    return pur_matrix, {'tc': (eff_matrix, None), 'rechits': (eff_matrix, rechits_factor)}
+
+
 def get_ticl_candidate_matrices(ticlcandidates, tc_ts_indices, ts_ids, branch_ids, shared_energies, truth,
         truth_energies):
     '''
@@ -235,3 +293,80 @@ def get_ticl_candidate_matrices(ticlcandidates, tc_ts_indices, ts_ids, branch_id
     rechits_factor = np.divide(truth_energy_in_tcs, truth_energies,
         out=np.zeros_like(truth_energies), where=truth_energies > 0)
     return pur_matrix, {'tc': (eff_matrix, None), 'rechits': (eff_matrix, rechits_factor)}
+
+
+# Truth cache: the level partition (see get_level_partition) only depends on the truth::Graph, which is the same
+# for every re-reco of a given input file (e.g. for every trial of a hyperopt run), while reading the (large)
+# truth::Graph and building the partition is a large part of the metric calculation time.
+# The cache stores, per event (identified by run, lumi and event number) and truth level, the truth objects of the
+# partition (in the same order) with their values, as a flat table (one row per truth object; written to parquet
+# by analysis/efficiency/make_truth_cache.py). get_pruned_partition_from_cache then gives exactly the same result as
+# prune_truth(*get_level_partition(...), ...), without creating Python objects for the truth objects that are pruned.
+
+TRUTH_CACHE_COLUMNS = ['id', 'pt', 'eta', 'phi', 'energy', 'pdgid', 'is_signal', 'selected']
+
+
+def get_truth_cache_rows(graph, level):
+    '''Columns (dict of arrays) of the truth cache for one event and truth level (see get_level_partition).'''
+    truth, selected_ids = get_level_partition(graph, level)
+    selected = np.zeros(len(truth), dtype=bool)
+    selected[selected_ids] = True
+    return {
+        'id': np.array([t.id for t in truth], dtype=np.int64),
+        'pt': np.array([t._pt for t in truth], dtype=np.float64),
+        'eta': np.array([t._eta for t in truth], dtype=np.float64),
+        'phi': np.array([t._phi for t in truth], dtype=np.float64),
+        'energy': np.array([t._energy for t in truth], dtype=np.float64),
+        'pdgid': np.array([t._pdgid for t in truth], dtype=np.int64),
+        'is_signal': np.array([t.is_signal for t in truth], dtype=bool),
+        'selected': selected,
+    }
+
+
+class TruthCache(object):
+    '''
+    Truth cache (see above) read from one or more parquet files (written by make_truth_cache.py),
+    with fast access per (run, lumi, event, level).
+    '''
+
+    def __init__(self, files):
+        import pandas as pd
+        if isinstance(files, str): files = [files]
+        df = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
+        self.columns = {c: df[c].values for c in TRUTH_CACHE_COLUMNS}
+        # (rows of one event and level are contiguous, in the original order)
+        run, lumi, event = df['run'].values, df['lumi'].values, df['event'].values
+        level = pd.Categorical(df['level']).codes
+        change = np.nonzero((run[1:] != run[:-1]) | (lumi[1:] != lumi[:-1]) | (event[1:] != event[:-1])
+                            | (level[1:] != level[:-1]))[0] + 1
+        starts = np.concatenate([[0], change]).astype(int)
+        ends = np.concatenate([change, [len(df)]]).astype(int)
+        levels = df['level'].values
+        self.slices = {}
+        for start, end in zip(starts, ends):
+            key = (int(run[start]), int(lumi[start]), int(event[start]), str(levels[start]))
+            if key in self.slices: raise Exception(f'Duplicate event {key} in truth cache {files}.')
+            self.slices[key] = slice(start, end)
+
+    def get(self, run, lumi, event, level):
+        '''The columns (dict of arrays) for one event and level, or None if not in the cache.'''
+        sl = self.slices.get((int(run), int(lumi), int(event), level))
+        if sl is None: return None
+        return {c: values[sl] for c, values in self.columns.items()}
+
+
+def get_pruned_partition_from_cache(rows, *branch_id_arrays):
+    '''
+    The same as prune_truth(*get_level_partition(graph, level), *branch_id_arrays),
+    from the truth cache columns of one event and level (see TruthCache.get).
+    '''
+    present = np.unique(np.concatenate([np.asarray(b, dtype=np.int64) for b in branch_id_arrays])) \
+        if len(branch_id_arrays) > 0 else np.zeros(0, dtype=np.int64)
+    keep = rows['selected'] | np.isin(rows['id'], present)
+    kept = np.nonzero(keep)[0]
+    truth = [TruthParticle.from_values(*vals) for vals in zip(rows['id'][kept], rows['pt'][kept], rows['eta'][kept],
+        rows['phi'][kept], rows['energy'][kept], rows['pdgid'][kept], rows['is_signal'][kept])]
+    # (indices of the selected truth objects in the pruned list, in the original order)
+    selected_ids = np.nonzero(rows['selected'][kept])[0].astype(int)
+    return truth, selected_ids
+

@@ -191,6 +191,29 @@ def get_truth_category(f_ee):
     return category
 
 
+# offset of the event index per input file in combined efficiency outputs (see tools/hgcalrecotools.py)
+EVENT_OFFSET_PER_FILE = 1000000
+
+
+def read_metrics_parquet(path, columns=None):
+    '''
+    Read an output file of calculate_associations.py, with the event column replaced by an identifier that does not
+    depend on the order of the events in the re-reco output, if the event numbers are stored (newer outputs):
+    (input file index) * 1e10 + event number, with the input file index from the event offset per input file
+    in combined outputs (see tools/hgcalrecotools.py::combine_efficiency_outputs).
+    The order of the events can differ between re-recos of the same events with several threads, so this identifier
+    is needed to match events or truth objects between different re-recos (e.g. grid points or hyperopt trials).
+    '''
+    if columns is not None:
+        # (also read the event number if available; older outputs do not have it)
+        import pyarrow.parquet as pq
+        columns = list(columns) + [c for c in ['event_number'] if c not in columns and c in pq.read_schema(path).names]
+    df = pd.read_parquet(path, columns=columns)
+    if 'event_number' in df.columns and 'event' in df.columns:
+        df['event'] = (df['event'].values // EVENT_OFFSET_PER_FILE) * 10**10 + df['event_number'].values
+    return df
+
+
 def load_composition(effdir, truth_type='truthbranch-signal'):
     '''
     Load the TICLCandidate and truth object dataframes for a given truth type
@@ -207,8 +230,8 @@ def load_composition(effdir, truth_type='truthbranch-signal'):
       the composition of its primary TICLCandidate (columns of df_tc with prefix "primary_", NaN if none),
       and the combined composition of all its matched TICLCandidates (prefix "all_", NaN if none).
     '''
-    df_tc = pd.read_parquet(os.path.join(effdir, f'metrics_tc_{truth_type}.parquet'))
-    df_truth = pd.read_parquet(os.path.join(effdir, f'metrics_{truth_type}_tc.parquet'))
+    df_tc = read_metrics_parquet(os.path.join(effdir, f'metrics_tc_{truth_type}.parquet'))
+    df_truth = read_metrics_parquet(os.path.join(effdir, f'metrics_{truth_type}_tc.parquet'))
     if 'nlc_ee' not in df_tc.columns or 'truthe_ee' not in df_truth.columns:
         raise Exception(f'No composition columns found in {effdir} (run with --do_composition).')
     if 'truth_index' not in df_tc.columns or 'primary_tc_index' not in df_truth.columns:
@@ -247,4 +270,4 @@ def load_composition(effdir, truth_type='truthbranch-signal'):
 
 def load_event_lc(effdir):
     '''Load the per-event LayerCluster summary (metrics_event_lc.parquet).'''
-    return pd.read_parquet(os.path.join(effdir, 'metrics_event_lc.parquet'))
+    return read_metrics_parquet(os.path.join(effdir, 'metrics_event_lc.parquet'))

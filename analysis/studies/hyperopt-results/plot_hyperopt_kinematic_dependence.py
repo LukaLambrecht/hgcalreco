@@ -37,6 +37,7 @@ from hyperoptutils import DEFAULT_INPUT, get_default_outputdir
 from hyperoptutils import get_runs, load_trials, get_default_point, get_metric_name
 from scan_sensitivity import load_job
 from scanutils import savefig
+from tools.compositiontools import read_metrics_parquet
 
 TRUTH_TYPE = 'truthbranch-signal'
 VERSIONS = {
@@ -54,7 +55,10 @@ def load_trial_truth(trial):
     '''Per-truth-particle metrics of a trial (as in the hyperopt plots, see load_job), with the truth particle kinematics.'''
     effdir = os.path.join(trial['trial_dir'], 'efficiency')
     _, truth, _ = load_job(effdir, TRUTH_TYPE)
-    pt = pd.read_parquet(os.path.join(effdir, f'metrics_{TRUTH_TYPE}_tc.parquet'), columns=['event', 'truth_index'] + [v[0] for v in VARIABLES.values()])
+    # (with the same event identifier as load_job, which does not depend on the event order, see read_metrics_parquet)
+    pt = read_metrics_parquet(os.path.join(effdir, f'metrics_{TRUTH_TYPE}_tc.parquet'),
+                              columns=['event', 'truth_index'] + [v[0] for v in VARIABLES.values()])
+    pt = pt.drop(columns=[c for c in ['event_number'] if c in pt.columns])
     return truth.merge(pt, on=['event', 'truth_index'], how='left')
 
 

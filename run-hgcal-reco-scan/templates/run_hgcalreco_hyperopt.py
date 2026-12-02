@@ -111,6 +111,15 @@ if __name__=='__main__':
 
     from tools.hgcalrecotools import run_local_evaluation
 
+    # prepare the input files in the job's scratch directory (see run-hgcal-reco-scan/prepare_inputs.py, --prepare_in_job)
+    if context.get("prepare_in_job", False):
+        sys.path.append(os.path.join(topdir, 'run-hgcal-reco-scan'))
+        from prepare_inputs import prepare_context_in_job
+        prepare_start = time.time()
+        print('Preparing the input files in the scratch directory...', flush=True)
+        context = prepare_context_in_job(context, logfile=os.path.join(workdir, 'prepare.log'))
+        print(f'Prepared the input files in {(time.time() - prepare_start) / 60:.1f} min: {context["inputfiles"]}', flush=True)
+
     # make the search space
     param_mods = {el["name"]: el["mod"] for el in grid}
     space = get_space(grid, args.space)
