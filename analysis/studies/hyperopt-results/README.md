@@ -30,4 +30,10 @@ Common options: `-i <hyperopt output dir>` (default: the latest 5D HSi run, see 
   (`--best_percent`, default 10 and 5, one plot each), overlaid for all runs (`param_distributions_best<x>.png`; histograms of the continuous
   values with logarithmic bins over the search range, one bin per value for a discrete search space),
   with the default value as a dashed line, to see whether the runs converge to consistent values.
+- `plot_hyperopt_kinematic_dependence.py`: per run (`-r <runs>`, default all), the mean efficiency (w.r.t. energy in RecHits)
+  and weighted average purity per truth particle in linear bins (`--nbins`, default 6) of the truth particle pT
+  (between 2 and 200 GeV, the generated range) and energy (between the minimum and maximum in the data),
+  for the default point and the best trial of the run, with the per-particle difference best - default below
+  (`<run>/dependence_<pt/energy>.png`; `<run>/dependence_<pt/energy>_primary.png` for the primary TICLCandidate).
+  Error bars: std / sqrt(N).
 - `hyperoptutils.py`: common tools (finding the runs, reading the trials in chronological order).

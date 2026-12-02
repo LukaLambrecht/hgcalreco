@@ -22,6 +22,11 @@
 # The file names only depend on the event index and the truth particle, so that the plots for different
 # re-reco settings on the same events can be compared directly.
 #
+# With --metrics_only, no plots are made; instead the per-particle quantities of the hyperopt metrics
+# (see tools/hgcalrecotools.py::extract_tc_metric) are written to <output dir>/metrics.csv and their averages printed,
+# including the truth particles without a matched TICLCandidate (efficiency 0, purity not defined),
+# to cross-check the values shown on the plots against the hyperopt results (use -n -1 for all events).
+#
 # Example: python3 plot_truth_neighbourhood.py -i <re-reco output> -o <output dir> -n 3
 
 
@@ -30,6 +35,7 @@ import sys
 import json
 import argparse
 import numpy as np
+import pandas as pd
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
@@ -115,22 +121,26 @@ if __name__=='__main__':
     parser = argparse.ArgumentParser(description='Plot the LayerClusters in the neighbourhood of each signal truth particle')
     parser.add_argument('-i', '--inputfile', required=True, help='Re-reco output file (with the truth graph associations)')
     parser.add_argument('-o', '--outputdir', default=os.path.join(thisdir, 'output'))
-    parser.add_argument('-n', '--nevents', default=3, type=int, help='Number of events (from the start of the file; default: 3)')
+    parser.add_argument('-n', '--nevents', default=3, type=int, help='Number of events (from the start of the file; default: 3; -1 for all)')
     parser.add_argument('--events', default=None, type=int, nargs='+', help='Event indices to plot (instead of -n)')
     parser.add_argument('--level', default='signal', help='Truth level of the truth particles (default: signal)')
     parser.add_argument('--margin', default=5., type=float,
         help='Margin (cm, in the projected transverse coordinates) around the associated LayerClusters (default: 5)')
+    parser.add_argument('--metrics_only', default=False, action='store_true',
+        help='No plots; write the per-particle metric quantities to <outputdir>/metrics.csv and print their averages')
     args = parser.parse_args()
     os.makedirs(args.outputdir, exist_ok=True)
+    metric_rows = []
 
     input_configs = [os.path.join(topdir, f'configs/input_config_customreco_{name}.json')
                      for name in ['baseline', 'ticl', 'truth_associations']]
     reader = Reader(input_configs, exclude=['caloparticles', 'simclusters', 'tracksters'])
-    events_to_plot = set(args.events) if args.events is not None else set(range(args.nevents))
+    events_to_plot = set(args.events) if args.events is not None else (None if args.nevents < 0 else set(range(args.nevents)))
 
     for event_idx, event in enumerate(Events(args.inputfile)):
-        if event_idx > max(events_to_plot): break
-        if event_idx not in events_to_plot: continue
+        if events_to_plot is not None:
+            if event_idx > max(events_to_plot): break
+            if event_idx not in events_to_plot: continue
         collections = reader.read_event(event)
 
         # LayerClusters (positions, energies) and their TICLCandidate membership
@@ -172,8 +182,23 @@ if __name__=='__main__':
             # matched TICLCandidates, ordered by decreasing efficiency (primary first)
             tc_ids = sorted((int(tc) for tc in truth_to_tc[int(truth_idx)]), key=lambda tc: -eff_matrix[truth_idx, tc])
             if len(tc_ids) == 0:
+                metric_rows.append({'event': event_idx, 'truth_index': int(truth_idx), 'particle_id': t.id, 'ntc': 0,
+                    'pur_all': np.nan, 'eff_sum_rechits': 0., 'pur_primary': np.nan, 'eff_primary_rechits': 0.})
                 print(f'  truth particle {t.id} ({name}, {t.energy():.1f} GeV): no matched TICLCandidate, skipping.')
                 continue
+            # summary for this truth particle, as in the hyperopt metric (see tools/hgcalrecotools.py::extract_tc_metric):
+            # combined purity = raw-energy-weighted average purity of the matched TICLCandidates,
+            # efficiency = sum over the matched TICLCandidates (normalized to the truth particle's RecHit energy)
+            weights = np.array([max(ticlcandidates[tc].rawEnergy(), 0.) for tc in tc_ids])
+            purities = np.array([pur_matrix[truth_idx, tc] for tc in tc_ids])
+            pur_all = np.sum(purities * weights) / np.sum(weights) if np.sum(weights) > 0 else np.nan
+            eff_sum = np.sum([eff_matrix[truth_idx, tc] for tc in tc_ids])
+            summary = f'Weighted average purity {pur_all:.3f}, efficiency (w.r.t. energy in RecHits) {eff_sum:.3f}'
+            metric_rows.append({'event': event_idx, 'truth_index': int(truth_idx), 'particle_id': t.id, 'ntc': len(tc_ids),
+                'pur_all': pur_all, 'eff_sum_rechits': eff_sum,
+                'pur_primary': pur_matrix[truth_idx, tc_ids[0]], 'eff_primary_rechits': eff_matrix[truth_idx, tc_ids[0]]})
+            if args.metrics_only: continue
+
             # associated LayerClusters, each assigned to the first (highest efficiency) matched TICLCandidate
             assigned_tc = np.full(nlc, -1)
             for tc in reversed(tc_ids): assigned_tc[tc_lcs[tc]] = tc
@@ -211,14 +236,6 @@ if __name__=='__main__':
             handles_all = handles + [Line2D([], [], marker='o', linestyle='', color=c, markersize=8, label=label)
                                      for c, label, _ in others]
 
-            # summary for this truth particle, as in the hyperopt metric (see tools/hgcalrecotools.py::extract_tc_metric):
-            # combined purity = raw-energy-weighted average purity of the matched TICLCandidates,
-            # efficiency = sum over the matched TICLCandidates (normalized to the truth particle's RecHit energy)
-            weights = np.array([max(ticlcandidates[tc].rawEnergy(), 0.) for tc in tc_ids])
-            purities = np.array([pur_matrix[truth_idx, tc] for tc in tc_ids])
-            pur_all = np.sum(purities * weights) / np.sum(weights) if np.sum(weights) > 0 else np.nan
-            eff_sum = np.sum([eff_matrix[truth_idx, tc] for tc in tc_ids])
-            summary = f'Weighted average purity {pur_all:.3f}, efficiency (w.r.t. energy in RecHits) {eff_sum:.3f}'
             title = (f'{name} (pT = {t.pt():.1f} GeV, η = {t.eta():.2f}, E = {t.energy():.1f} GeV),'
                      f' {len(tc_ids)} matched TICLCandidate{"s" if len(tc_ids) > 1 else ""}\n{summary}')
             base = os.path.join(args.outputdir, f'event{event_idx}_truth{t.id}')
@@ -230,3 +247,14 @@ if __name__=='__main__':
             print(f'  truth particle {t.id} ({name}, pT {t.pt():.1f} GeV, E {t.energy():.1f} GeV, eta {t.eta():.2f}): {summary};'
                   f' {len(tc_ids)} matched TICLCandidates, {np.sum(associated)} associated LayerClusters,'
                   f' {np.sum(region)} in the neighbourhood -> {base}_*.png')
+
+    # summary of the per-particle metric quantities
+    df = pd.DataFrame(metric_rows)
+    if args.metrics_only:
+        df.to_csv(os.path.join(args.outputdir, 'metrics.csv'), index=False)
+    if len(df) > 0:
+        print(f'{len(df)} truth particles in {df["event"].nunique()} events ({np.sum(df["ntc"] == 0)} without matched TICLCandidate):')
+        for kind, pur, eff in [('all TICLCandidates', 'pur_all', 'eff_sum_rechits'),
+                               ('primary TICLCandidate', 'pur_primary', 'eff_primary_rechits')]:
+            mpur, meff = np.nanmean(df[pur]), np.mean(df[eff])
+            print(f'  {kind}: mean purity {mpur:.6f}, mean efficiency {meff:.6f}, metric {(mpur + meff) / 2:.6f}')
