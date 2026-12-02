@@ -319,8 +319,9 @@ def run_local_evaluation(params, context,
 
     # main metric: for the first truth object type,
     # at LayerCluster level (if requested), else at TICLCandidate level
+    metric_name = context.get("metric", DEFAULT_TC_METRIC)
     if efficiency_level == "tc":
-        metric = extract_tc_metric(*get_metrics_files("tc", gen_levels[0]))
+        metric = extract_tc_metric(*get_metrics_files("tc", gen_levels[0]), metric=metric_name)
     else:
         metric = extract_metric(*get_metrics_files("lc", gen_levels[0]))
 
@@ -328,7 +329,7 @@ def run_local_evaluation(params, context,
     metrics = {}
     if efficiency_level in ["tc", "both"]:
         for gen_level in gen_levels:
-            metrics[gen_level] = extract_tc_metric(*get_metrics_files("tc", gen_level))
+            metrics[gen_level] = extract_tc_metric(*get_metrics_files("tc", gen_level), metric=metric_name)
     if context.get("efficiency_do_composition", False):
         output_metrics_files.append(os.path.join(outputdir, "metrics_event_lc.parquet"))
 
@@ -336,6 +337,7 @@ def run_local_evaluation(params, context,
         "loss": -metric,
         "status": "ok",
         "metric": metric,
+        "metric_name": metric_name if efficiency_level == "tc" else "lc",
         "metrics": metrics,
         "params": params,
         "output_reco_file": output_reco_files[0] if len(output_reco_files) == 1 else output_reco_files,
@@ -387,17 +389,31 @@ def extract_metric(results_lc, results_truth):
     return metric
 
 
-def extract_tc_metric(results_tc, results_truth_tc):
+# scalar TICLCandidate-level metrics (to be maximized), see extract_tc_metric
+TC_METRICS = {
+    'average': 'average of the mean combined purity and the mean efficiency of all matched TICLCandidates',
+    'primary': 'average of the mean purity and the mean efficiency of the primary TICLCandidate',
+}
+DEFAULT_TC_METRIC = 'average'
+
+
+def extract_tc_metric(results_tc, results_truth_tc, metric=DEFAULT_TC_METRIC):
     """
     Calculate a scalar metric from TICLCandidate-level association results
-    (for TICLCandidates and truth objects, as stored by analysis/efficiency/calculate_associations.py):
-    the average of the mean combined purity of the TICLCandidates matched to each truth object
-    (energy-weighted, see analysis/tools/compositiontools.py::get_combined_purity)
-    and the mean efficiency w.r.t. all matched TICLCandidates, both averaged over the truth objects.
-    For truth Branches, the efficiency normalized to the truth object's RecHit energy is used (eff_sum_rechits);
-    for CaloParticles and SimClusters, the efficiency normalized to their energy in all TICLCandidates (eff_sum).
-    This is the same quantity as the "average" sorting in analysis/studies/clue-parameter-sensitivity.
+    (for TICLCandidates and truth objects, as stored by analysis/efficiency/calculate_associations.py),
+    averaged over the truth objects (a truth object without any matched TICLCandidate counts as an efficiency of 0
+    and is not included in the mean purity). Metrics (see TC_METRICS):
+    - "average" (default): the average of the mean combined purity of the TICLCandidates matched to each truth object
+      (energy-weighted, see analysis/tools/compositiontools.py::get_combined_purity) and the mean efficiency w.r.t.
+      all matched TICLCandidates (the sum over the matched TICLCandidates);
+      this is the same quantity as the "average" sorting in analysis/studies/clue-parameter-sensitivity;
+    - "primary": the same for the primary TICLCandidate only (the matched TICLCandidate with the highest efficiency):
+      the average of its mean purity and its mean efficiency ("average_primary" sorting in the same place).
+    For truth Branches, the efficiency is normalized to the truth object's RecHit energy (eff_sum_rechits,
+    eff_primary_rechits); for CaloParticles and SimClusters, to their energy in all TICLCandidates (eff_sum, eff_primary).
     """
+    if metric not in TC_METRICS:
+        raise ValueError(f'Unknown metric "{metric}" (choose from {list(TC_METRICS.keys())}).')
 
     if isinstance(results_tc, str):
         results_tc = pd.read_parquet(results_tc)
@@ -407,10 +423,17 @@ def extract_tc_metric(results_tc, results_truth_tc):
     if len(results_tc) == 0 or len(results_truth_tc) == 0:
         return 0.
 
-    eff_column = 'eff_sum_rechits' if 'eff_sum_rechits' in results_truth_tc.columns else 'eff_sum'
-    truth = results_truth_tc[['event', 'truth_index', eff_column]].merge(
-        get_combined_purity(results_tc), on=['event', 'truth_index'], how='left')
-    metric = (np.nanmean(truth['pur_all'].values) + np.mean(truth[eff_column].values)) / 2.
-    if not np.isfinite(metric):
+    suffix = '_rechits' if 'eff_sum_rechits' in results_truth_tc.columns else ''
+    if metric == 'average':
+        eff_column = f'eff_sum{suffix}'
+        truth = results_truth_tc[['event', 'truth_index', eff_column]].merge(
+            get_combined_purity(results_tc), on=['event', 'truth_index'], how='left')
+        purities, efficiencies = truth['pur_all'].values, truth[eff_column].values
+    elif metric == 'primary':
+        # (the purity of the primary TICLCandidate is stored as 0 for truth objects without a matched TICLCandidate)
+        efficiencies = results_truth_tc[f'eff_primary{suffix}'].values
+        purities = np.where(results_truth_tc['ntc'].values > 0, results_truth_tc['pur_primary'].values, np.nan)
+    value = (np.nanmean(purities) + np.mean(efficiencies)) / 2.
+    if not np.isfinite(value):
         return 0.
-    return metric
+    return value

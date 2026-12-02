@@ -23,7 +23,7 @@ thisdir = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(thisdir)
 
 from hyperoptutils import DEFAULT_INPUT, get_default_outputdir
-from hyperoptutils import get_runs, load_trials, get_metric, get_default_point
+from hyperoptutils import get_runs, load_trials, get_metric, get_default_point, get_metric_name, METRIC_SORTS
 from scan_sensitivity import load_job, get_points, plot_grid, FLAT_SORTS
 
 
@@ -50,8 +50,9 @@ def load_run(rundir, truth_type, workers=8):
     lc_rows, truth_dfs, event_dfs = [], [], []
     for (name, meta, _), (lc, truth, events) in zip(jobs, results):
         # consistency check: the metric recomputed from the efficiency output is the hyperopt metric
-        if abs(get_metric(truth) - meta['metric']) > 1e-9:
-            print(f'WARNING: {rundir}/{name}: recomputed metric {get_metric(truth)} differs from the hyperopt metric {meta["metric"]}.')
+        metric = get_metric(truth, get_metric_name(rundir))
+        if abs(metric - meta['metric']) > 1e-9:
+            print(f'WARNING: {rundir}/{name}: recomputed metric {metric} differs from the hyperopt metric {meta["metric"]}.')
         lc_rows.append({'job': name, **meta, **lc})
         truth['job'] = name
         truth_dfs.append(truth)
@@ -68,9 +69,9 @@ if __name__=='__main__':
     parser.add_argument('-t', '--truth_type', default='truthbranch-signal')
     parser.add_argument('-o', '--outputdir', default=None,
         help='Output directory (default: output_<name of the input directory, without "output_"> next to this script)')
-    parser.add_argument('--flat_sort', default=['average', 'chronological'], nargs='+', choices=list(FLAT_SORTS.keys()),
-        help='Sorting(s) of the trials (one plot per sorting; default: by the average of purity and efficiency,'
-            + ' and chronological)')
+    parser.add_argument('--flat_sort', default=None, nargs='+', choices=list(FLAT_SORTS.keys()),
+        help='Sorting(s) of the trials (one plot per sorting; default: by the hyperopt metric of the run'
+            + ' ("average" or "average_primary"), and chronological)')
     parser.add_argument('--plots', default=['metrics', 'metrics_primary', 'metric_changes', 'lc', 'combined', 'combined_primary'],
         nargs='+', choices=['metrics', 'metrics_primary', 'metric_changes', 'lc', 'combined', 'combined_primary'],
         help='Plots to make (default: all; all but metrics are relative to the default point,'
@@ -96,6 +97,7 @@ if __name__=='__main__':
         rundir_out = os.path.join(outputdir, run)
         os.makedirs(rundir_out, exist_ok=True)
         points.to_csv(os.path.join(rundir_out, f'summary_{args.truth_type}.csv'), index=False)
-        plot_grid(points, args.truth_type, rundir_out, flat=True, flat_sorts=args.flat_sort,
+        flat_sorts = args.flat_sort or [METRIC_SORTS[get_metric_name(rundir)], 'chronological']
+        plot_grid(points, args.truth_type, rundir_out, flat=True, flat_sorts=flat_sorts,
             flat_xlabel={s: 'Hyperopt trial (chronological)' if s == 'chronological' else 'Hyperopt trial' for s in FLAT_SORTS},
             names=plots, fontscale=args.fontscale, legend_outside=True)

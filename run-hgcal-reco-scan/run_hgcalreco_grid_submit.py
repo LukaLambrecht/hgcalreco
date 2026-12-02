@@ -10,6 +10,7 @@ sys.path.append(topdir)
 from tools.gridtools import get_grid_points
 from tools.jobtools import get_cmssw
 import tools.condortools as ct
+from tools.hgcalrecotools import TC_METRICS, DEFAULT_TC_METRIC
 
 
 if __name__=='__main__':
@@ -40,6 +41,11 @@ if __name__=='__main__':
     parser.add_argument('--do_composition', default=False, action='store_true',
         help='Also store the composition of TICLCandidates and truth objects per HGCAL subdetector'
              ' (see analysis/efficiency/calculate_associations.py).')
+    parser.add_argument('--metric', default=DEFAULT_TC_METRIC, choices=list(TC_METRICS.keys()),
+        help='Scalar metric to evaluate (and, for hyperopt, to optimize) at TICLCandidate level'
+             + ' (see tools/hgcalrecotools.py::extract_tc_metric): '
+             + '; '.join(f'{name}: {desc}' for name, desc in TC_METRICS.items())
+             + f' (default: {DEFAULT_TC_METRIC})')
     parser.add_argument('--efficiency_level', default='tc',
         choices=['lc', 'tc', 'both'],
         help='Efficiency metrics to calculate after re-reco: TICLCandidate level (tc, default),'
@@ -114,6 +120,7 @@ if __name__=='__main__':
         "efficiency_script": os.path.join(topdir, 'analysis/efficiency/calculate_associations.py'),
         "efficiency_config_type": "customreco",
         "efficiency_level": args.efficiency_level,
+        "metric": args.metric,
         "efficiency_gen_level": args.gen_level,
         "efficiency_do_composition": args.do_composition,
         "efficiency_recalculate": False

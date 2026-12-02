@@ -27,7 +27,7 @@ thisdir = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(thisdir)
 
 from hyperoptutils import DEFAULT_INPUT, get_default_outputdir
-from hyperoptutils import get_runs, load_trials, get_default_point
+from hyperoptutils import get_runs, load_trials, get_default_point, get_metric_name, METRIC_LABELS
 from scanutils import savefig
 
 
@@ -115,6 +115,10 @@ if __name__=='__main__':
         default = get_default_point(rundir, trials)
         if default is not None: default_metrics.append(default['metric'])
     df = pd.DataFrame(rows)
+    # axis label: the metric optimized in the runs
+    metric_names = set(get_metric_name(rundir) for rundir in rundirs)
+    if len(metric_names) > 1: print(f'WARNING: the runs optimize different metrics: {metric_names}.')
+    METRIC_LABEL = METRIC_LABELS[sorted(metric_names)[0]]
     print(f'Found {len(rundirs)} runs with {len(df)} trials ({(df["status"] != "ok").sum()} not ok).')
     # metric at the default point (the same for all runs on the same events; averaged over the runs otherwise)
     default_metric = np.mean(default_metrics) if len(default_metrics) > 0 else None

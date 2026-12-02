@@ -25,7 +25,11 @@ The default truth reference is the MC-truth graph: `--gen_level` defaults to `tr
 is the one for the first requested truth type: the average of the mean combined purity of the TICLCandidates
 matched to each truth object and the mean efficiency w.r.t. all matched TICLCandidates
 (see `tools/hgcalrecotools.py::extract_tc_metric`; the same as the "average" sorting in
-`analysis/studies/clue-parameter-sensitivity`). For truth Branches, the efficiency normalized to the truth
+`analysis/studies/clue-parameter-sensitivity`).
+The metric can be chosen with `--metric` (in both submit scripts, stored in `context.json` and as `metric_name` in
+`result.json`; see `tools/hgcalrecotools.py::TC_METRICS`): `average` (default, the metric above, i.e. using all matched
+TICLCandidates) or `primary` (the average of the mean purity and the mean efficiency of the primary TICLCandidate,
+the matched one with the highest efficiency; the "average_primary" sorting in `analysis/studies/clue-parameter-sensitivity`). For truth Branches, the efficiency normalized to the truth
 particle's energy in all RecHits is used (RecHit energy x its energy fraction, summed over all its HGCAL cells;
 `eff_sum_rechits`), so energy lost in the LayerClustering is counted as inefficiency
 (the outputs also contain the efficiency normalized to its energy in all TICLCandidates, `eff_sum_tc`).

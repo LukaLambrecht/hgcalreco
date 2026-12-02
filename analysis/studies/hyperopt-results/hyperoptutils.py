@@ -63,8 +63,11 @@ def load_trials(rundir):
                 'trial_dir': result.get('trial_dir'), 'is_default': bool(result.get('is_default', False)),
                 'params': {name: val['value'] for name, val in result.get('params', {}).items()}})
         return trials
-    except (OSError, ImportError) as e:
+    # (any read error falls back to the trial directories, e.g. a trials.pkl that is being rewritten
+    #  by a running job, since it is overwritten in place after each trial)
+    except Exception as e:
         print(f'WARNING: could not read {trials_file} ({e!r}); using the trial directories instead.')
+        trials = []
     trialdirs = sorted(glob.glob(os.path.join(rundir, 'trial[0-9]*')), key=lambda d: int(os.path.basename(d)[len('trial'):]))
     for trialdir in trialdirs:
         resultfile = os.path.join(trialdir, 'result.json')
@@ -88,10 +91,29 @@ def get_default_point(rundir, trials=None):
     return None
 
 
-def get_metric(truth):
+# hyperopt metrics (see tools/hgcalrecotools.py::TC_METRICS): axis label and the corresponding sorting of the
+# flat plots (see ../clue-parameter-sensitivity/scan_sensitivity.py::FLAT_SORTS)
+METRIC_LABELS = {
+    'average': 'Average of purity and efficiency',
+    'primary': 'Average of purity and efficiency\nof the primary TICLCandidate',
+}
+METRIC_SORTS = {'average': 'average', 'primary': 'average_primary'}
+
+
+def get_metric_name(rundir):
+    '''The metric optimized in a run (from its context.json; "average" for runs from before this option existed).'''
+    contextfile = os.path.join(rundir, 'context.json')
+    if not os.path.exists(contextfile): return 'average'
+    with open(contextfile) as f: return json.load(f).get('metric', 'average')
+
+
+def get_metric(truth, metric='average'):
     '''
-    The main metric (see tools/hgcalrecotools.py::extract_tc_metric, the hyperopt objective) from a per-truth-object
-    table as returned by load_job: the average of the mean combined purity and the mean efficiency
-    normalized to the truth energy in RecHits.
+    The hyperopt metric (see tools/hgcalrecotools.py::extract_tc_metric) from a per-truth-object table
+    as returned by load_job, with the efficiency normalized to the truth energy in RecHits:
+    "average": the average of the mean combined purity and the mean efficiency of all matched TICLCandidates;
+    "primary": the same for the primary TICLCandidate.
     '''
+    if metric == 'primary':
+        return (np.nanmean(truth['pur_primary'].values) + np.mean(truth['eff_primary_rechits'].values)) / 2
     return (np.nanmean(truth['pur_all'].values) + np.mean(truth['eff_all_rechits'].values)) / 2
