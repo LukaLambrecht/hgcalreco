@@ -142,6 +142,9 @@ if __name__=='__main__':
             if event_idx > max(events_to_plot): break
             if event_idx not in events_to_plot: continue
         collections = reader.read_event(event)
+        # event number (from the event itself), to match events between outputs in which the event order differs
+        # (e.g. multi-threaded re-recos, see analysis/tools/compositiontools.py::read_metrics_parquet)
+        event_number = int(event.eventAuxiliary().event())
 
         # LayerClusters (positions, energies) and their TICLCandidate membership
         layerclusters = collections['layerclusters']
@@ -182,7 +185,7 @@ if __name__=='__main__':
             # matched TICLCandidates, ordered by decreasing efficiency (primary first)
             tc_ids = sorted((int(tc) for tc in truth_to_tc[int(truth_idx)]), key=lambda tc: -eff_matrix[truth_idx, tc])
             if len(tc_ids) == 0:
-                metric_rows.append({'event': event_idx, 'truth_index': int(truth_idx), 'particle_id': t.id, 'ntc': 0,
+                metric_rows.append({'event': event_idx, 'event_number': event_number, 'truth_index': int(truth_idx), 'particle_id': t.id, 'ntc': 0,
                     'pur_all': np.nan, 'eff_sum_rechits': 0., 'pur_primary': np.nan, 'eff_primary_rechits': 0.})
                 print(f'  truth particle {t.id} ({name}, {t.energy():.1f} GeV): no matched TICLCandidate, skipping.')
                 continue
@@ -194,7 +197,7 @@ if __name__=='__main__':
             pur_all = np.sum(purities * weights) / np.sum(weights) if np.sum(weights) > 0 else np.nan
             eff_sum = np.sum([eff_matrix[truth_idx, tc] for tc in tc_ids])
             summary = f'Weighted average purity {pur_all:.3f}, efficiency (w.r.t. energy in RecHits) {eff_sum:.3f}'
-            metric_rows.append({'event': event_idx, 'truth_index': int(truth_idx), 'particle_id': t.id, 'ntc': len(tc_ids),
+            metric_rows.append({'event': event_idx, 'event_number': event_number, 'truth_index': int(truth_idx), 'particle_id': t.id, 'ntc': len(tc_ids),
                 'pur_all': pur_all, 'eff_sum_rechits': eff_sum,
                 'pur_primary': pur_matrix[truth_idx, tc_ids[0]], 'eff_primary_rechits': eff_matrix[truth_idx, tc_ids[0]]})
             if args.metrics_only: continue
