@@ -27,3 +27,33 @@ python3 ../run_hgcalreco_hyperopt_submit.py -i $P/file_0.root \
     --nruns 20 --max_trials 1000 --max_hours 60 --job_flavour testmatch \
     --do_composition --proxy $PROXY \
     -w /eos/home-l/llambrec/hgcalreco-data/hyperopt/output_20261124_201X_D127_PU200_5d_loguniform --submit
+
+# 3-point comparison (2026-12-10): default and the run0 best points of the 20261124 (all matched TICLCandidates) and
+# 20261202 (primary TICLCandidate) hyperopt rounds, on all 5 files of the new PU200 sample (10 pions per event, pT 1-50;
+# 500 events per point); plots with analysis/studies/point-comparison/compare_points.py
+P10=/eos/home-l/llambrec/hgcalreco-data/production/MultiPion10_Pt1to50_201X_D127_PU200
+mkdir -p /afs/cern.ch/user/l/llambrec/hgcalreco/run-hgcal-reco-scan/jobs_compare_hyperopt_best_n10_20261210
+cd /afs/cern.ch/user/l/llambrec/hgcalreco/run-hgcal-reco-scan/jobs_compare_hyperopt_best_n10_20261210
+python3 ../run_hgcalreco_grid_submit.py -i $P10/file_0.root $P10/file_1.root $P10/file_2.root $P10/file_3.root $P10/file_4.root \
+    -g $G/compare_hyperopt_best.json --do_composition --proxy $PROXY \
+    -w /eos/home-l/llambrec/hgcalreco-data/gridscans/output_20261210_201X_D127_PU200_MultiPion10_Pt1to50_compare --submit
+
+# hyperopt on the new PU200 sample (2026-12-10): 2 rounds of 20 runs of 15 hours on file_0 only (100 events, 10 pions
+# per event, pT 1-50), both on the 5D v3 grid (deltac, deltao, deltas, ecut, kappa), one optimizing the average over all
+# matched TICLCandidates (--metric average) and one the primary TICLCandidate (--metric primary);
+# the inputs (pre-step + truth cache) are prepared at the start of each job
+mkdir -p /afs/cern.ch/user/l/llambrec/hgcalreco/run-hgcal-reco-scan/jobs_hyperopt_201X_D127_PU200_MultiPion10_5d_loguniform_alltc_20261210
+cd /afs/cern.ch/user/l/llambrec/hgcalreco/run-hgcal-reco-scan/jobs_hyperopt_201X_D127_PU200_MultiPion10_5d_loguniform_alltc_20261210
+python3 ../run_hgcalreco_hyperopt_submit.py -i $P10/file_0.root \
+    -g $G/all_hsi_5d_v3.json --space loguniform --metric average \
+    --nruns 20 --max_trials 1000 --max_hours 15 --job_flavour tomorrow \
+    --do_composition --proxy $PROXY --prepare_in_job --nthreads 4 \
+    -w /eos/home-l/llambrec/hgcalreco-data/hyperopt/output_20261210_201X_D127_PU200_MultiPion10_Pt1to50_5d_loguniform_alltc --submit
+
+mkdir -p /afs/cern.ch/user/l/llambrec/hgcalreco/run-hgcal-reco-scan/jobs_hyperopt_201X_D127_PU200_MultiPion10_5d_loguniform_primarytc_20261210
+cd /afs/cern.ch/user/l/llambrec/hgcalreco/run-hgcal-reco-scan/jobs_hyperopt_201X_D127_PU200_MultiPion10_5d_loguniform_primarytc_20261210
+python3 ../run_hgcalreco_hyperopt_submit.py -i $P10/file_0.root \
+    -g $G/all_hsi_5d_v3.json --space loguniform --metric primary \
+    --nruns 20 --max_trials 1000 --max_hours 15 --job_flavour tomorrow \
+    --do_composition --proxy $PROXY --prepare_in_job --nthreads 4 \
+    -w /eos/home-l/llambrec/hgcalreco-data/hyperopt/output_20261210_201X_D127_PU200_MultiPion10_Pt1to50_5d_loguniform_primarytc --submit

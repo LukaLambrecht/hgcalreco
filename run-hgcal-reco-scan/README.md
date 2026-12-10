@@ -82,6 +82,28 @@ In both submit scripts:
   and the re-reco output is written with LZ4 compression.
 
 
+### Grids with explicit points (December 2026)
+
+Besides the usual product grids (a list of parameters with their values, all combinations are run), a grid file can
+list explicit, named points, e.g. to compare a few known parameter sets without rerunning a scan
+(see `tools/gridtools.py::get_grid_points`):
+```
+{"parameters": [<parameter definitions as usual, with "default"; "values" not needed>],
+ "points": {"default": {}, "<name>": {"<parameter>": <value>, ...}, ...}}
+```
+Parameters not listed in a point take their default value. The jobs are numbered as usual (`job0`, `job1`, ... in the
+given order, so all scan tools work unchanged); the names are in `points.json` in the grid output directory and as
+`point_name` in each job's `context.json`.
+Example: `grids/clue2d/splitparams/compare_hyperopt_best.json` (default, best trial of run0 of the hyperopt round
+optimized for all matched TICLCandidates (20261124) and of the one for the primary TICLCandidate (20261202)):
+```
+python3 run_hgcalreco_grid_submit.py -i <input files> -g ../grids/clue2d/splitparams/compare_hyperopt_best.json \
+    --do_composition --proxy <proxy> -w <output dir> --submit
+```
+The points can then be compared with `analysis/studies/point-comparison/compare_points.py -i <output dir>/compare_hyperopt_best`
+(efficiency and purity vs. truth pT, energy and |eta|), or with `scan_sensitivity.py --flat`.
+
+
 ### Hyperopt runs
 
 `run_hgcalreco_hyperopt_submit.py` runs a hyperopt (TPE) optimization of the re-reco parameters instead of a grid scan,

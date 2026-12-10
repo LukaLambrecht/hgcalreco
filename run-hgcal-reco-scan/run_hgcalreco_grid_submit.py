@@ -7,7 +7,7 @@ topdir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 thisdir = os.path.abspath(os.path.dirname(__file__))
 sys.path.append(topdir)
 
-from tools.gridtools import get_grid_points
+from tools.gridtools import get_grid_points, get_grid_parameters, get_grid_point_names
 from tools.jobtools import get_cmssw
 import tools.condortools as ct
 from tools.hgcalrecotools import TC_METRICS, DEFAULT_TC_METRIC
@@ -110,7 +110,7 @@ if __name__=='__main__':
 
     # performance options (see speedup-notes.md), and the input files to use
     # (the prepared pre-step files with --prepared)
-    performance_context, inputfiles = get_performance_context(args, [el for grid in grids for el in grid])
+    performance_context, inputfiles = get_performance_context(args, [el for grid in grids for el in get_grid_parameters(grid)])
 
     # make full context
     # (shared between all jobs)
@@ -141,6 +141,11 @@ if __name__=='__main__':
 
         # loop over grid points
         gridpoints = get_grid_points(grid)
+        # (names of the points, for grids with explicit points; stored in the context of each job and in points.json)
+        pointnames = get_grid_point_names(grid)
+        if pointnames is not None:
+            with open(os.path.join(workdir, 'points.json'), 'w') as f:
+                json.dump({f'job{jobidx}': name for jobidx, name in enumerate(pointnames)}, f, indent=2)
         for jobidx, gridpoint in enumerate(gridpoints):
         
             # make job directory
@@ -153,6 +158,8 @@ if __name__=='__main__':
 
             # write context to job directory
             context["workdir"] = jobdir
+            if pointnames is not None: context["point_name"] = pointnames[jobidx]
+            else: context.pop("point_name", None)
             context_file = os.path.join(jobdir, "context.json")
             with open(context_file, 'w') as f:
                 json.dump(context, f, indent=2)

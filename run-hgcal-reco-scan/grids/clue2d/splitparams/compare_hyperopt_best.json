@@ -1,0 +1,49 @@
+{
+    "parameters": [
+        {
+            "name": "deltac_hsi",
+            "mod": "process.hgcalLayerClustersHSi.plugin.deltac = [VALUE, VALUE, VALUE, VALUE]",
+            "default": 1.3,
+            "info": "Local density cut-off distance (d_c) in the HSi part. Only indices 2 and 3 (CE-H low/high density) are actually read by this producer; indices 0 and 1 are inert here but set to the same value for simplicity. Default value is 1.3."
+        },
+        {
+            "name": "deltao_hsi",
+            "mod": "process.hgcalLayerClustersHSi.plugin.deltao = [VALUE, VALUE, VALUE, VALUE]",
+            "default": 2.6,
+            "info": "Outlier distance (delta_o) in the HSi part. Only indices 2 and 3 (CE-H low/high density) are actually read by this producer; indices 0 and 1 are inert here but set to the same value for simplicity. Default value is 2.6 (same range as deltac/deltas, since this parameter did not exist independently before the split; no separate historical range to reuse)."
+        },
+        {
+            "name": "deltas_hsi",
+            "mod": "process.hgcalLayerClustersHSi.plugin.deltas = [VALUE, VALUE, VALUE, VALUE]",
+            "default": 1.3,
+            "info": "Seed-promotion distance (delta_c) in the HSi part. Only indices 2 and 3 (CE-H low/high density) are actually read by this producer; indices 0 and 1 are inert here but set to the same value for simplicity. Default value is 1.3 (same range as deltac, since this parameter did not exist independently before the split; no separate historical range to reuse)."
+        },
+        {
+            "name": "ecut_hsi",
+            "mod": "process.hgcalLayerClustersHSi.plugin.ecut = VALUE",
+            "default": 3,
+            "info": "RecHit energy threshold in HSi part. Scalar parameter, unaffected by the parameter splitting. Default value is 3 (in units of MIPs)."
+        },
+        {
+            "name": "kappa_hsi",
+            "mod": "process.hgcalLayerClustersHSi.plugin.kappa = VALUE",
+            "default": 9,
+            "info": "Seed density threshold in HSi part. Scalar parameter, unaffected by the parameter splitting. Default value is 9 (in units of MIPs)."
+        }
+    ],
+    "points": {
+        "default": {},
+        "hyperopt_v2_alltc_run0_best": {
+            "deltac_hsi": 2.6715801870339377,
+            "deltao_hsi": 16.976285775698795,
+            "deltas_hsi": 8.368936234772985
+        },
+        "hyperopt_v3_primarytc_run0_best": {
+            "deltac_hsi": 1.662008481315035,
+            "deltao_hsi": 1.6715063162355424,
+            "deltas_hsi": 3.46612820175946,
+            "ecut_hsi": 3.6026057533510154,
+            "kappa_hsi": 6.909387029859018
+        }
+    }
+}
