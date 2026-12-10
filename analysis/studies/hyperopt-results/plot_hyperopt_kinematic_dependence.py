@@ -13,8 +13,9 @@
 #   truth particle's energy in RecHits; purity = raw-energy-weighted average purity of the matched TICLCandidates),
 #   i.e. the ingredients of the "average" metric;
 # - dependence_<variable>_primary.png: the same for the primary TICLCandidate (ingredients of the "primary" metric).
-# Top row: the mean per bin for both trials; bottom row: the mean per-particle difference best - default
-# (the same truth particles in both trials). Error bars: std / sqrt(N) per bin.
+# Top row: the mean per bin for both trials; bottom row: their ratio best / default per bin
+# (the same truth particles in both trials). Error bars: std / sqrt(N) per bin; for the ratio,
+# std / sqrt(N) of the per-particle differences best - default (paired), divided by the default mean.
 # Truth particles without a matched TICLCandidate count as efficiency 0 and are not included in the purity
 # (as in the metric).
 #
@@ -91,12 +92,15 @@ def plot_dependence(merged, variable, nbins, best, title, suffix, outputdir):
                                              ('best', 'tab:red', shift, f'Best trial (trial {best["index"]})')]:
             means, errors = binned_mean(x, merged[f'{col}_{version}'].values, edges)
             ax.errorbar(centers + offset, means, yerr=errors, xerr=None, marker='o', linestyle='-', color=color, label=name)
+        means_default, _ = binned_mean(x, merged[f'{col}_default'].values, edges)
+        means_best, _ = binned_mean(x, merged[f'{col}_best'].values, edges)
         diff = merged[f'{col}_best'].values - merged[f'{col}_default'].values
-        means, errors = binned_mean(x, diff, edges)
-        axd.errorbar(centers, means, yerr=errors, marker='o', linestyle='-', color='tab:red')
-        axd.axhline(0, color='grey', linestyle=':')
+        _, diff_errors = binned_mean(x, diff, edges)
+        axd.errorbar(centers, means_best / means_default, yerr=diff_errors / means_default,
+                     marker='o', linestyle='-', color='tab:red')
+        axd.axhline(1, color='grey', linestyle=':')
         ax.set_ylabel(f'{label}\n({kind})')
-        axd.set_ylabel('Best - default')
+        axd.set_ylabel('Best / default')
         axd.set_xlabel(xlabel)
         axd.set_xlim(edges[0], edges[-1])
         for a in [ax, axd]:
