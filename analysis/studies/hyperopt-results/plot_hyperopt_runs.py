@@ -24,6 +24,7 @@ sys.path.append(thisdir)
 
 from hyperoptutils import DEFAULT_INPUT, get_default_outputdir
 from hyperoptutils import get_runs, load_trials, get_metric, get_default_point, get_metric_name, METRIC_SORTS
+from hyperoptutils import get_truth_type
 from scan_sensitivity import load_job, get_points, plot_grid, FLAT_SORTS
 
 
@@ -50,8 +51,9 @@ def load_run(rundir, truth_type, workers=8):
     lc_rows, truth_dfs, event_dfs = [], [], []
     for (name, meta, _), (lc, truth, events) in zip(jobs, results):
         # consistency check: the metric recomputed from the efficiency output is the hyperopt metric
+        # (only for the truth object type the run was optimized for)
         metric = get_metric(truth, get_metric_name(rundir))
-        if abs(metric - meta['metric']) > 1e-9:
+        if truth_type == get_truth_type(rundir) and abs(metric - meta['metric']) > 1e-9:
             print(f'WARNING: {rundir}/{name}: recomputed metric {metric} differs from the hyperopt metric {meta["metric"]}.')
         lc_rows.append({'job': name, **meta, **lc})
         truth['job'] = name
@@ -95,6 +97,8 @@ if __name__=='__main__':
             plots = [p for p in plots if p in ['metrics', 'metrics_primary']]
         points = get_points(lc, truth, events=events, require_default=False)
         rundir_out = os.path.join(outputdir, run)
+        # (plots for a truth object type other than the default in a subdirectory)
+        if args.truth_type != 'truthbranch-signal': rundir_out = os.path.join(rundir_out, args.truth_type)
         os.makedirs(rundir_out, exist_ok=True)
         points.to_csv(os.path.join(rundir_out, f'summary_{args.truth_type}.csv'), index=False)
         flat_sorts = args.flat_sort or [METRIC_SORTS[get_metric_name(rundir)], 'chronological']

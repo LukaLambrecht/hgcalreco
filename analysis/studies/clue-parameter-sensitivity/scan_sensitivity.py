@@ -604,6 +604,8 @@ if __name__=='__main__':
         default = points[points['job'] == get_default_row(lc)['job']].iloc[0]
         print(f'  Fraction of the truth energy in LayerClusters at the default point: {default["T_frac"]:.3f}')
         outputdir = os.path.join(args.outputdir, grid)
+        # (plots for a truth object type other than the default in a subdirectory)
+        if args.truth_type != 'truthbranch-signal': outputdir = os.path.join(outputdir, args.truth_type)
         os.makedirs(outputdir, exist_ok=True)
         points.to_csv(os.path.join(outputdir, f'summary_{args.truth_type}.csv'), index=False)
         plot_grid(points, args.truth_type, outputdir, show_abs_change=args.show_abs_change,

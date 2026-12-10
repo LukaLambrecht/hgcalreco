@@ -107,6 +107,13 @@ def get_metric_name(rundir):
     with open(contextfile) as f: return json.load(f).get('metric', 'average')
 
 
+def get_truth_type(rundir):
+    '''The truth object type a run was optimized for (the first --gen_level in its context.json; default: signal).'''
+    contextfile = os.path.join(rundir, 'context.json')
+    if not os.path.exists(contextfile): return 'truthbranch-signal'
+    with open(contextfile) as f: return json.load(f).get('efficiency_gen_level', ['truthbranch-signal'])[0]
+
+
 def get_metric(truth, metric='average'):
     '''
     The hyperopt metric (see tools/hgcalrecotools.py::extract_tc_metric) from a per-truth-object table

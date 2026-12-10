@@ -8,6 +8,8 @@
 #   everything that depends on them.
 # - <name>_truthcache.parquet: the truth cache of the input file (see analysis/efficiency/make_truth_cache.py),
 #   so that the trials do not need to store and read the truth graph.
+#   It contains the truth levels of the truth object types given with --gen_level (default: truthbranch-signal);
+#   the scans check that the prepared truth cache has the levels they need (see get_performance_context).
 #
 # Note: the pre-step is only valid for scans of the HSi LayerCluster parameters
 # (the EE and HSci LayerClusters are taken from the input in the trials).
@@ -30,7 +32,7 @@ sys.path.append(topdir)
 
 from tools.jobtools import get_cmssw
 import tools.condortools as ct
-from tools.hgcalrecotools import build_config
+from tools.hgcalrecotools import build_config, get_truth_levels, DEFAULT_GEN_LEVELS
 
 
 # LayerCluster producers that are precomputed in the pre-step (i.e. that cannot be tuned with the prepared inputs)
@@ -111,11 +113,18 @@ def get_performance_context(args, grid):
         return context, args.inputfiles
     if args.prepared is None: return context, args.inputfiles
     check_grid_for_prepared(grid)
+    needed_levels = get_truth_levels(getattr(args, 'gen_level', DEFAULT_GEN_LEVELS))
     preclue_files, truth_cache = [], {}
     for inputfile in args.inputfiles:
         preclue_file, cache_file = get_prepared_files(inputfile, os.path.abspath(args.prepared))
         for f in [preclue_file, cache_file]:
             if not os.path.exists(f): raise Exception(f'Prepared input {f} for {inputfile} does not exist (see prepare_inputs.py).')
+        # (the truth cache must contain all needed truth levels; older prepared inputs only have the signal level)
+        cache_levels = get_prepared_truth_levels(preclue_file)
+        missing = [level for level in needed_levels if level not in cache_levels]
+        if len(missing) > 0:
+            raise Exception(f'The truth cache {cache_file} does not contain the truth level(s) {missing}'
+                + f' (only {cache_levels}); prepare the inputs again with the corresponding --gen_level.')
         preclue_files.append(preclue_file)
         truth_cache[preclue_file] = cache_file
     context.update({'preclue': True, 'truth_cache': truth_cache, 'slim_output': not args.no_slim_output,
@@ -123,12 +132,22 @@ def get_performance_context(args, grid):
     return context, preclue_files
 
 
-def prepare(inputfile, outputdir, template, globaltag, geometry, era, nthreads, max_events=-1, logfile=None):
+def get_prepared_truth_levels(preclue_file):
+    '''The truth levels in the truth cache of a prepared input (from its metadata; older ones: only signal).'''
+    with open(preclue_file.replace('.root', '_metadata.json'), 'r') as f: metadata = json.load(f)
+    return metadata.get('truth_levels', ['signal'])
+
+
+def prepare(inputfile, outputdir, template, globaltag, geometry, era, nthreads, max_events=-1, logfile=None,
+            truth_levels=('signal',)):
     '''
     Run the pre-step and make the truth cache for one input file (locally).
+    truth_levels: truth-graph levels to store in the truth cache (see get_truth_levels).
     logfile: optional file to write the output of cmsRun and make_truth_cache.py to (default: stdout).
     Returns the pre-step and truth cache files.
     '''
+    # (at least one level, also when only CaloParticle/SimCluster truth is used)
+    truth_levels = list(truth_levels) if len(truth_levels) > 0 else ['signal']
     log = open(logfile, 'a') if logfile is not None else None
     preclue_file, cache_file = get_prepared_files(inputfile, outputdir)
     os.makedirs(outputdir, exist_ok=True)
@@ -148,13 +167,15 @@ def prepare(inputfile, outputdir, template, globaltag, geometry, era, nthreads, 
     shutil.copy(os.path.join(rundir, 'hgcalreco_out.root'), preclue_file)
     shutil.rmtree(rundir, ignore_errors=True)
     print(f'Making the truth cache {cache_file}...', flush=True)
-    cmd = ['python3', os.path.join(topdir, 'analysis/efficiency/make_truth_cache.py'), '-i', inputfile, '-o', cache_file]
+    cmd = ['python3', os.path.join(topdir, 'analysis/efficiency/make_truth_cache.py'), '-i', inputfile, '-o', cache_file,
+           '--levels'] + list(truth_levels)
     if max_events > 0: cmd += ['-n', str(max_events)]
     subprocess.run(cmd, check=True, stdout=log, stderr=subprocess.STDOUT if log else None)
     if log is not None: log.close()
     with open(preclue_file.replace('.root', '_metadata.json'), 'w') as f:
         json.dump({'inputfile': inputfile, 'template': template, 'precomputed_producers': PRECLUE_PRODUCERS,
-                   'process_name': PRESTEP_PROCESS_NAME, 'truth_cache': cache_file, 'max_events': max_events}, f, indent=2)
+                   'process_name': PRESTEP_PROCESS_NAME, 'truth_cache': cache_file, 'truth_levels': list(truth_levels),
+                   'max_events': max_events}, f, indent=2)
     print('Done.')
     return preclue_file, cache_file
 
@@ -170,7 +191,8 @@ def prepare_context_in_job(context, logfile=None):
     for inputfile in context['inputfiles']:
         preclue_file, cache_file = prepare(inputfile, outputdir, context['template'], context['globaltag'],
             context['geometry'], context.get('era', 'Phase2C26I13M9'), context.get('nthreads', 1),
-            max_events=context.get('max_events', -1), logfile=logfile)
+            max_events=context.get('max_events', -1), logfile=logfile,
+            truth_levels=get_truth_levels(context.get('efficiency_gen_level', DEFAULT_GEN_LEVELS)))
         preclue_files.append(preclue_file)
         truth_cache[preclue_file] = cache_file
     return {**context, 'inputfiles': preclue_files, 'preclue': True, 'truth_cache': truth_cache,
@@ -188,12 +210,16 @@ if __name__=='__main__':
     parser.add_argument('--geometry', default='GeometryExtendedRun4D127')
     parser.add_argument('--era', default='Phase2C26I13M9')
     parser.add_argument('--nthreads', default=4, type=int)
+    parser.add_argument('--gen_level', default=DEFAULT_GEN_LEVELS, nargs='+',
+        help='Truth object types the prepared inputs will be used with (as in the submit scripts; sets the truth levels'
+             ' in the truth cache; default: truthbranch-signal)')
     parser.add_argument('--submit', default=False, action='store_true', help='Submit one condor job per input file')
     parser.add_argument('--job_flavour', default='longlunch')
     parser.add_argument('--request-memory', default=12000, type=int)
     parser.add_argument('--cmssw', default=None)
     parser.add_argument('--proxy', default=None)
     args = parser.parse_args()
+    truth_levels = get_truth_levels(args.gen_level)
     args.outputdir = os.path.abspath(args.outputdir)
     args.config = os.path.abspath(args.config)
     inputfiles = [f if f.startswith('root:') else os.path.abspath(f) for f in args.inputfiles]
@@ -201,7 +227,7 @@ if __name__=='__main__':
     if not args.submit:
         for inputfile in inputfiles:
             prepare(inputfile, args.outputdir, args.config, args.globaltag, args.geometry, args.era,
-                    args.nthreads, max_events=args.max_events)
+                    args.nthreads, max_events=args.max_events, truth_levels=truth_levels)
         sys.exit()
 
     cmssw = get_cmssw(args.cmssw, error_if_none=True)
@@ -212,7 +238,7 @@ if __name__=='__main__':
         with open(jobscript, 'a') as f:
             f.write(f'python3 {os.path.abspath(__file__)} -i {inputfile} -o {args.outputdir} -n {args.max_events}'
                     f' --config {args.config} --globaltag {args.globaltag} --geometry {args.geometry} --era {args.era}'
-                    f' --nthreads {args.nthreads}\n')
+                    f' --nthreads {args.nthreads} --gen_level {" ".join(args.gen_level)}\n')
         exes.append(jobscript)
     jobdescriptor = 'cjob_prepare_inputs.txt'
     ct.makeJobDescription(jobdescriptor, '$(script)', doqueue=False, proxy=args.proxy, jobflavour=args.job_flavour,

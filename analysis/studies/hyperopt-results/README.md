@@ -32,8 +32,10 @@ Common options: `-i <hyperopt output dir>` (default: the latest 5D HSi run, see 
   with the default value as a dashed line, to see whether the runs converge to consistent values.
 - `plot_hyperopt_kinematic_dependence.py`: per run (`-r <runs>`, default all), the mean efficiency (w.r.t. energy in RecHits)
   and weighted average purity per truth particle in linear bins (`--nbins`, default 6) of the truth particle pT
-  (between 2 and 200 GeV, the generated range) and energy (between the minimum and maximum in the data),
+  and energy (both between the minimum and maximum in the data),
   for the default point and the best trial of the run, with their ratio best / default below
   (`<run>/dependence_<pt/energy>.png`; `<run>/dependence_<pt/energy>_primary.png` for the primary TICLCandidate).
   Error bars: std / sqrt(N).
+  `-t <truth type>` for another truth type than `truthbranch-signal`, e.g. `truthbranch-caloboundary`
+  (plot names get the suffix `_<truth type>`); `plot_hyperopt_runs.py -t` likewise (plots in `<run>/<truth type>/`).
 - `hyperoptutils.py`: common tools (finding the runs, reading the trials in chronological order).

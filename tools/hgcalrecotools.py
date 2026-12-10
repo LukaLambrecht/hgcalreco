@@ -33,6 +33,17 @@ def format_vstring_files(files):
 DEFAULT_GEN_LEVELS = ["truthbranch-signal"]
 # truth object types that need the (opt-in) CaloParticle/SimCluster-based truth in the re-reco
 CALO_TRUTH_GEN_LEVELS = ["cp", "sc", "both"]
+# truth object types based on truth Branches -> truth level in the MC-truth graph
+# (same as TRUTH_BRANCH_LEVELS in analysis/efficiency/calculate_associations.py)
+TRUTH_BRANCH_LEVELS = {
+    "truthbranch-signal": "signal",
+    "truthbranch-caloboundary": "caloBoundary",
+}
+
+
+def get_truth_levels(gen_levels):
+    """The truth-graph levels needed for the given truth object types (e.g. for the truth cache)."""
+    return [TRUTH_BRANCH_LEVELS[gen_level] for gen_level in gen_levels if gen_level in TRUTH_BRANCH_LEVELS]
 
 
 def uses_calo_truth(context):

@@ -3,10 +3,13 @@
 # (the first trial of each run, flagged with is_default, see hyperoptutils.py::get_default_point)
 # and the best trial of the run (highest value of the metric optimized in the run).
 #
-# Binning: for pT, between 2 and 200 GeV (the generated range); the pion gun samples are flat in pT
-# (FlatRandomPtGunProducer), so the linear bins contain similar numbers of truth particles
-# (logarithmic bins would have only few truth particles at low pT).
-# For the energy, between the minimum and maximum energy of the truth particles in the data.
+# Binning: linear, between the minimum and maximum of the variable for the truth particles in the data;
+# the pion gun samples are flat in pT (FlatRandomPtGunProducer), so for the signal pions the pT bins contain similar
+# numbers of truth particles (logarithmic bins would have only few truth particles at low pT).
+#
+# Truth particles: truth Branches at the "signal" level by default (-t, e.g. truthbranch-caloboundary; the trials
+# must have been run with that truth type, see --gen_level in run_hgcalreco_hyperopt_submit.py). For a truth type
+# other than the default, the plot names get the suffix _<truth type>.
 #
 # Plots (in <output dir>/<run>/):
 # - dependence_<variable>.png: all matched TICLCandidates (efficiency = sum over the matched TICLCandidates, normalized to the
@@ -20,6 +23,9 @@
 # (as in the metric).
 #
 # Example: python3 plot_hyperopt_kinematic_dependence.py -i <hyperopt output dir> -r run0
+#
+# Note: the best trial is the one with the highest hyperopt metric, i.e. for the truth type the run was optimized for
+# (the first --gen_level of the run).
 
 
 import os
@@ -40,24 +46,24 @@ from scan_sensitivity import load_job
 from scanutils import savefig
 from tools.compositiontools import read_metrics_parquet
 
-TRUTH_TYPE = 'truthbranch-signal'
+DEFAULT_TRUTH_TYPE = 'truthbranch-signal'
 VERSIONS = {
     '': ('all matched TICLCandidates', 'eff_all_rechits', 'pur_all'),
     '_primary': ('primary TICLCandidate', 'eff_primary_rechits', 'pur_primary'),
 }
 # truth particle variables: column, axis label, and range (None: from the data)
 VARIABLES = {
-    'pt': ('pt', 'Truth particle $p_T$ (GeV)', (2., 200.)),
+    'pt': ('pt', 'Truth particle $p_T$ (GeV)', None),
     'energy': ('energy', 'Truth particle energy (GeV)', None),
 }
 
 
-def load_trial_truth(trial):
+def load_trial_truth(trial, truth_type=DEFAULT_TRUTH_TYPE):
     '''Per-truth-particle metrics of a trial (as in the hyperopt plots, see load_job), with the truth particle kinematics.'''
     effdir = os.path.join(trial['trial_dir'], 'efficiency')
-    _, truth, _ = load_job(effdir, TRUTH_TYPE)
+    _, truth, _ = load_job(effdir, truth_type)
     # (with the same event identifier as load_job, which does not depend on the event order, see read_metrics_parquet)
-    pt = read_metrics_parquet(os.path.join(effdir, f'metrics_{TRUTH_TYPE}_tc.parquet'),
+    pt = read_metrics_parquet(os.path.join(effdir, f'metrics_{truth_type}_tc.parquet'),
                               columns=['event', 'truth_index'] + [v[0] for v in VARIABLES.values()])
     pt = pt.drop(columns=[c for c in ['event_number'] if c in pt.columns])
     return truth.merge(pt, on=['event', 'truth_index'], how='left')
@@ -74,7 +80,7 @@ def binned_mean(x, values, edges):
     return means, errors
 
 
-def plot_dependence(merged, variable, nbins, best, title, suffix, outputdir):
+def plot_dependence(merged, variable, nbins, best, title, suffix, outputdir, figsuffix=''):
     kind, eff, pur = VERSIONS[suffix]
     column, xlabel, xrange = VARIABLES[variable]
     x = merged[f'{column}_default'].values
@@ -109,7 +115,7 @@ def plot_dependence(merged, variable, nbins, best, title, suffix, outputdir):
         axd.grid(axis='y', alpha=0.3)
     axs[0, 0].legend(loc='lower right')
     fig.suptitle(title, fontsize=10)
-    savefig(fig, outputdir, f'dependence_{variable}{suffix}')
+    savefig(fig, outputdir, f'dependence_{variable}{suffix}{figsuffix}')
 
 
 if __name__=='__main__':
@@ -120,8 +126,11 @@ if __name__=='__main__':
         help='Output directory (default: output_<name of the input directory, without "output_"> next to this script)')
     parser.add_argument('-r', '--runs', default=None, nargs='+', help='Runs to plot (e.g. run0; default: all)')
     parser.add_argument('--nbins', default=6, type=int, help='Number of (linear) bins (default: 6)')
+    parser.add_argument('-t', '--truth_type', default=DEFAULT_TRUTH_TYPE,
+        help=f'Truth object type (default: {DEFAULT_TRUTH_TYPE})')
     args = parser.parse_args()
     outputdir = args.outputdir or get_default_outputdir(args.inputdir)
+    figsuffix = '' if args.truth_type == DEFAULT_TRUTH_TYPE else f'_{args.truth_type}'
 
     rundirs = get_runs(args.inputdir)
     if args.runs is not None: rundirs = [r for r in rundirs if os.path.basename(r) in args.runs]
@@ -137,12 +146,12 @@ if __name__=='__main__':
         metric_name = get_metric_name(rundir)
         print(f'{run}: default trial {default["index"]} (metric {default["metric"]:.4f}),'
               f' best trial {best["index"]} (metric {best["metric"]:.4f}) out of {len(ok)} ok trials')
-        merged = load_trial_truth(default).merge(load_trial_truth(best), on=['event', 'truth_index'], suffixes=('_default', '_best'))
+        merged = load_trial_truth(default, args.truth_type).merge(load_trial_truth(best, args.truth_type), on=['event', 'truth_index'], suffixes=('_default', '_best'))
         params = ', '.join(f'{k} {v:.3g}' for k, v in best['params'].items())
-        title = (f'{run}: default (metric {default["metric"]:.4f}) vs best trial {best["index"]} '
+        title = (f'{run} ({args.truth_type}): default (metric {default["metric"]:.4f}) vs best trial {best["index"]} '
                  f'(metric "{metric_name}" {best["metric"]:.4f}; {params})')
         runoutputdir = os.path.join(outputdir, run)
         os.makedirs(runoutputdir, exist_ok=True)
         for variable in VARIABLES:
             for suffix in VERSIONS:
-                plot_dependence(merged, variable, args.nbins, best, title, suffix, runoutputdir)
+                plot_dependence(merged, variable, args.nbins, best, title, suffix, runoutputdir, figsuffix=figsuffix)

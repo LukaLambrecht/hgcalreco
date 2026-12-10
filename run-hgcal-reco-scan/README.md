@@ -41,6 +41,17 @@ In November 2026, leaving them out made the re-reco about 2.7 times faster on PU
 with identical truth-graph-based results.
 The output files keep mentioning the truth type explicitly (e.g. `metrics_tc_truthbranch-signal.parquet`).
 
+Optional (not the default): truth Branches at the `caloBoundary` level of the truth graph, with
+`--gen_level truthbranch-caloboundary` (or `--gen_level truthbranch-signal truthbranch-caloboundary` for both, the first
+one being the optimized metric). These are the particles crossing the calorimeter boundary, so a gun pion that
+interacts before HGCAL is replaced by its secondaries. In a 20-event PU200 test (December 2026), there were
+about 23 signal caloBoundary particles per event (14 with energy in RecHits; median 2 GeV) instead of 2 pions,
+with the same total energy. The plain mean over truth particles is then dominated by soft secondaries
+(mean efficiency 0.13, primary purity 0.15, against 0.76 and 0.94 for the signal pions).
+The analysis scripts take the truth type with `-t` (`scan_sensitivity.py`, `plot_hyperopt_runs.py` and
+`plot_hyperopt_kinematic_dependence.py`; plots for a truth type other than `truthbranch-signal` go into a subdirectory or
+get a suffix), and the cluster plots take `--level caloBoundary`.
+
 
 ### Performance options (December 2026)
 
@@ -56,7 +67,11 @@ In both submit scripts:
     and stored with a slimmed copy of the input; the trials read these files instead of the input files
     and only run the HSi LayerClusters and everything after them (only for grids of HSi parameters, which is checked);
   - `<name>_truthcache.parquet`: the truth cache (see `analysis/efficiency/make_truth_cache.py`), used in the
-    efficiency calculation instead of reading the truth graph;
+    efficiency calculation instead of reading the truth graph. It contains the truth levels of the truth types given to
+    `prepare_inputs.py` with `--gen_level` (default `truthbranch-signal`; e.g. add `truthbranch-caloboundary` for
+    caloBoundary scans), listed in `<name>_preclue_metadata.json`. The submit scripts check that the levels they need
+    are there (older prepared inputs only have the signal level). With `--prepare_in_job` the levels follow from the
+    scan's `--gen_level`.
   - with these, the re-reco output only contains the products needed for the efficiency calculation
     (`--no_slim_output` to store the full output).
 - `--prepare_in_job` (hyperopt only): the same as `--prepared`, but the inputs are prepared at the start of each job
