@@ -33,16 +33,30 @@ if __name__=='__main__':
              ' "l1trigger" keeps only the L1 HGCAL trigger cells (after the front-end and after the'
              ' concentrator selection), the pileup info and the generator particles; meant for a chain'
              ' whose last step runs the HGCAL trigger primitive generator, e.g. chain_200X_l1trigger_PU200.json.')
-    parser.add_argument('--request-memory', default=2000, type=int,
-        help='Requested memory in MB. Increase this for pileup chains,'
-             ' which need substantially more memory than no-pileup ones'
-             ' (e.g. 8000 for PU200).')
+    parser.add_argument('--nthreads', default=4, type=int,
+        help='Number of threads of each cmsRun step (cmsDriver --nThreads), and number of requested CPUs per job'
+             ' (default 4; GEN-SIM with 4 threads was measured to be 3.3 times faster in wall time than with 1).')
+    parser.add_argument('--request-memory', default=None, type=int,
+        help='Requested memory in MB (default: 3000 per thread, the memory per core that the CERN condor pool'
+             ' grants anyway; higher values make condor increase the number of requested cores).'
+             ' Pileup chains need substantially more memory than no-pileup ones.')
+    parser.add_argument('--request-disk', default=20000, type=int,
+        help='Requested local disk in MB (default 20000; the steps run in the local scratch directory of the job,'
+             ' see --run-in-workdir; PU200 needs about 120 MB per event for all intermediate files).')
+    parser.add_argument('--run-in-workdir', default=False, action='store_true',
+        help='Run the steps directly in the job directory under --workdir (e.g. on EOS), as before December 2026.'
+             ' By default, the steps run in the local scratch directory of the job, and only the configs and the'
+             ' step outputs that are kept (see --remove-intermediate-output) are copied to the job directory at'
+             ' the end, which avoids writing and reading the large intermediate files over the network.')
     parser.add_argument('--submit', default=False, action='store_true',
         help='Submit the jobs (default False, just prepare but do not submit yet).')
     args = parser.parse_args()
 
     # parse tag
     tagstr = '' if args.tag is None else f'_{args.tag}'
+
+    # default memory: the memory per core that condor grants anyway
+    if args.request_memory is None: args.request_memory = max(2000, 3000 * args.nthreads)
 
     # set CMSSW if provided
     # priority:
@@ -68,9 +82,11 @@ if __name__=='__main__':
     # check if the fragment exists and move it to Configuration/GenProduction
     if not os.path.exists(args.fragment):
         raise Exception(f'Fragment {fragment} does not exist.')
-    cmd = f'cp {args.fragment} $CMSSW_BASE/src/Configuration/GenProduction/python/'
+    # (into the CMSSW found above, which is not necessarily the one of the environment;
+    # fail if the copy fails, otherwise the jobs would silently use a stale copy of the fragment)
+    cmd = f'cp {args.fragment} {cmssw}/src/Configuration/GenProduction/python/'
     print(f'Copying fragment: {cmd}')
-    os.system(cmd)
+    if os.system(cmd) != 0: raise Exception(f'Copying the fragment failed: {cmd}')
 
     # read the chain
     cmds = []
@@ -109,6 +125,8 @@ if __name__=='__main__':
         cmd = cmd.replace('FILEIN', f'step{stepidx-1}.root')
         cmd = cmd.replace('FILEOUT', f'step{stepidx}.root')
         cmd = cmd.replace('NUM_EVENTS', f'{args.events_per_job}')
+        # number of threads (cmsDriver sets numberOfThreads, and numberOfStreams = 0, i.e. one stream per thread)
+        if '--nThreads' not in cmd: cmd += f' --nThreads {args.nthreads}'
         cmds[stepidx] = cmd
 
     # other customizations
@@ -401,8 +419,13 @@ if __name__=='__main__':
         jobscript_copy = os.path.join(workdir, os.path.basename(jobscript))
         ct.initJobScript(jobscript, cmssw_version=cmssw, proxy=args.proxy)
         with open(jobscript, 'a') as f:
-            # go to working directory
-            f.write(f'cd {workdir}\n')
+            # go to working directory: by default the local scratch directory of the job
+            # (or a temporary directory when running the script outside condor), see --run-in-workdir
+            if args.run_in_workdir:
+                f.write(f'cd {workdir}\n')
+            else:
+                f.write('RUNDIR=${_CONDOR_SCRATCH_DIR:-$(mktemp -d)}\n')
+                f.write('cd $RUNDIR\n')
             # stop on the first failing command, so a crashed step does not
             # silently fall through to the next one (e.g. a step reading a
             # truncated file left over by a previous, crashed or held attempt)
@@ -416,6 +439,13 @@ if __name__=='__main__':
             f.write('rm -f step*.root\n')
             # write actual commands to run
             for cmd in job_cmds[jobidx]: f.write(cmd+'\n')
+            # copy the configs and the remaining step outputs to the job directory
+            # (same content as when running there directly, as expected by postprocess.py)
+            if not args.run_in_workdir:
+                # (including the timing summary resources.json, if any; files that do not exist are skipped)
+                # (moved rather than copied: condor transfers any file left in the top level of the
+                # scratch directory back to the submit directory, and removes jobs transferring >1 GB)
+                f.write(f'for outfile in step*.py *.json step*.root; do if [ -e "$outfile" ]; then mv "$outfile" {workdir}/; fi; done\n')
         exes.append(jobscript)
         # copy to workdir for reference
         cmd = f'cp {jobscript} {jobscript_copy}'
@@ -427,7 +457,7 @@ if __name__=='__main__':
     if os.path.exists(jobdescriptor) and not args.overwrite:
         raise Exception('Not yet implemented: job descriptor already exists.')
     ct.makeJobDescription(jobdescriptor, '$(script)', doqueue=False,
-        proxy=args.proxy, jobflavour='tomorrow', mem=args.request_memory)
+        proxy=args.proxy, jobflavour='tomorrow', cpus=args.nthreads, mem=args.request_memory, disk=args.request_disk * 1000)  # (condor: KiB)
     with open(jobdescriptor, 'a') as f:
         f.write('queue script from(\n')
         for exe in exes: f.write(f'    {exe}\n')

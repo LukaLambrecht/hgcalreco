@@ -13,15 +13,15 @@ import FWCore.ParameterSet.Config as cms
 generator = cms.EDProducer("FlatRandomPtGunProducer",
     PGunParameters = cms.PSet(
         PartID = cms.vint32(*([-211, 211] * 100)),
-        MinPt = cms.double(2.0),
-        MaxPt = cms.double(200.0),
+        MinPt = cms.double(1.0),
+        MaxPt = cms.double(50.0),
         MinEta = cms.double(1.5),
         MaxEta = cms.double(3.0),
         MinPhi = cms.double(-3.1416),
         MaxPhi = cms.double(3.1416),
     ),
     Verbosity = cms.untracked.int32(0),
-    psethack = cms.string('multi pion Pt2to200, 100x pi- + 100x pi+'),
+    psethack = cms.string('multi pion Pt1to50, 100x pi- + 100x pi+'),
     AddAntiParticle = cms.bool(False),
     firstRun = cms.untracked.uint32(1)
 )

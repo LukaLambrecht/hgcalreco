@@ -32,6 +32,52 @@ different per job and per step and reproducible: (job index + 1) * 100000 + step
 Note: before 28 November 2026 only the generator seed was varied, so all jobs of a production had the same pileup
 and noise (and a neutrino gun production consisted of identical copies of the same events).
 
+### Threads, local scratch, resources (December 2026)
+- `--nthreads` (default 4): number of threads of every cmsRun step (cmsDriver `--nThreads`) and number of requested
+  CPUs per job. GEN-SIM with 4 threads was measured to be 3.3 times faster in wall time than with 1.
+- By default, the steps run in the local scratch directory of the condor job, and only the cmsRun configs and the
+  step outputs that are kept (all of them, or only the last one with `--remove-intermediate-output`) are copied to
+  the job directory (`<workdir>/job<i>`) at the end, so `postprocess.py` works as before.
+  This avoids writing and reading the large intermediate files over the network (at PU200, the DIGI-RAW output is about
+  56 MB per event). `--run-in-workdir` runs the steps directly in the job directory instead, as before.
+- `--request-memory` (default: 3000 MB per thread, the memory per core that the CERN condor pool grants anyway;
+  more makes condor request more cores) and `--request-disk` (default 20000 MB; PU200 needs about 120 MB per event
+  for all intermediate files in the scratch directory).
+
+### Several signal particles per event with pileup
+At PU200, nearly all of the cost per event comes from the pileup: DIGI with mixing and HLT take about 135 s per event
+(single-threaded) whatever the signal, and about 50 of the 50.5 MB per event of the `truth` output are pileup content
+(truth graph, tracks, CaloParticles/SimClusters, HGCAL digis and RecHits). Only the simulation of the signal grows with
+the number of signal particles (about 12-15 s CPU per pion in GEN-SIM).
+The same holds downstream (re-reco and metric calculation per event, e.g. in the hyperopt trials).
+With more signal pions per event, a sample therefore gives many more truth particles per CPU hour and per GB:
+`fragments/pion_gun_n10_cfi.py` has 10 pions per event (5 pi- in one endcap, each with its pi+ antiparticle in the
+other one, the same convention as `pion_gun_cfi.py` with 2 per event).
+The price is some overlap between signal showers: with 5 pions per endcap, about 5% of the pions have another signal
+pion within dR < 0.2 (about 10% within dR < 0.3).
+Measured (10 events per job, full chain GEN-SIM + DIGI/HLT with PU200 + RECO, December 2026):
+
+| pions/event | CPU per event | CPU per pion | output per event | output per pion |
+|---|---|---|---|---|
+| 2  | 288 s | 144 s | 51.9 MB | 26 MB  |
+| 10 | 398 s | 40 s  | 50.6 MB | 5.1 MB |
+| 20 | 530 s | 27 s  | 49.4 MB | 2.5 MB |
+
+With 4 threads (20 pions per event) the wall time per event is 3.1 times shorter than single-threaded,
+but DIGI with mixing peaks at about 17 GB memory (about 8 GB single-threaded).
+Nothing in the analysis code assumes a fixed number of signal particles per event (truth particles are selected per
+particle with the signal flag of the truth graph, and the metrics are averaged over truth particles);
+only per-event quantities (e.g. numbers of LayerClusters per event) are not comparable between samples with a different
+number of signal particles.
+(Not to be confused with `fragments/pion_gun_multi100_cfi.py`: 200 pions per event without pileup,
+as a substitute for pileup.)
+Example (PU200, 10 pions per event, 100 events per job, 4 threads):
+```
+python3 produce.py -f fragments/pion_gun_n10_cfi.py -c cmsdriver/chain_200X_full_PU200.json -w <output directory> \
+    -n 100 -j <number of jobs> --tag pion_n10_pu200 --output-mode truth --remove-intermediate-output \
+    --request-memory 18000 --proxy <proxy> --submit
+```
+
 ### Output modes
 The content of the output files (of the last step of the chain) is set with `--output-mode`:
 - `hgcal` (default): lean content for the HGCAL-specific re-reco and the analysis scripts.
