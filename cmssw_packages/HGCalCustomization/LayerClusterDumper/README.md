@@ -12,10 +12,12 @@ cmsRun python/dump_layerclusters_cfg.py inputFiles=file:<input.root> outputFile=
 - `selection`: keep all LayerClusters (default), or only those in a Trackster.
 - `minEnergy`: minimum LayerCluster energy in GeV (default 0).
 - The geometry (default D127) and era (Phase2C26I13M9) must match the input file.
-- Only the LayerClusters and Tracksters are read from the input file (`inputCommands`):
+- Only the LayerClusters, Tracksters (CLUE3D, recovery, linked) and TICLCandidates are read from the input file (`inputCommands`):
   reading all products fails in CMSSW_20_1_0_pre5 with a ROOT dictionary error for TrackingParticle refs.
 
 ### Output
+Three TTrees, all with one entry per event (`run`, `lumi`, `event`).
+
 TTree `dumper/layerclusters`, one entry per event (`run`, `lumi`, `event`), and per LayerCluster (vectors):
 - `x`, `y`, `z` (cm, LayerCluster position), `energy` (GeV)
 - `layer` (1 to 47, with offset, i.e. CE-H layers continue after CE-E), `zside` (+/-1),
@@ -24,3 +26,22 @@ TTree `dumper/layerclusters`, one entry per event (`run`, `lumi`, `event`), and 
   e.g. to match with the `lc_index` of the RecHit dumper.
 - `trackster_index`: index of the Trackster (default `ticlTrackstersCLUE3DHigh`) the LayerCluster belongs to
   (-1 if none; for shared LayerClusters, the first Trackster), and `ntracksters`: the number of Tracksters it belongs to.
+- `recovery_index`: index of the recovery Trackster (`ticlTrackstersRecovery`) the LayerCluster belongs to (-1 if none).
+- `linked_index`: index of the linked Trackster (`ticlTracksterLinks`) the LayerCluster ends up in (-1 if none),
+  via the CLUE3D/recovery Trackster(s) it belongs to, and `nlinked`: the number of linked Tracksters it ends up in.
+- `candidate_index`: index of the TICLCandidate (`ticlCandidate`) the LayerCluster ends up in (-1 if none).
+
+TTree `dumper/tracksters`, per Trackster (vectors), for the three Trackster collections together:
+- `collection`: 0 = CLUE3D (`ticlTrackstersCLUE3DHigh`), 1 = recovery (`ticlTrackstersRecovery`),
+  2 = linked (`ticlTracksterLinks`); `index`: index in that collection.
+- `raw_energy` (GeV), `x`, `y`, `z` (cm, barycenter), `nlcs` (number of LayerClusters)
+- `axis_x`, `axis_y`, `axis_z`: principal axis (PCA eigenvector, unit vector, arbitrary sign; zero if not computed,
+  e.g. for the single-LayerCluster recovery Tracksters), `sigma_pca`: spread along it (cm)
+- `linked_index`: index of the linked Trackster a CLUE3D/recovery Trackster ends up in (-1 if none; the linked Trackster itself for collection 2),
+  `candidate_index`: index of the TICLCandidate it ends up in (-1 if none).
+
+TTree `dumper/candidates`, per TICLCandidate (vectors):
+- `index`, `energy`, `raw_energy` (GeV), `eta`, `phi`, `pdgid`, `charge`, `has_track`, `nlinked` (number of linked Tracksters)
+- `x`, `y`, `z` (cm): energy-weighted barycenter of its linked Tracksters (NaN if none, e.g. track-only candidates).
+
+Use `selection=all` for the animations (`animate_flower.py`), so all LayerClusters of the RecHits are present.

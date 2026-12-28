@@ -25,7 +25,8 @@ process.load('FWCore.MessageService.MessageLogger_cfi')
 process.MessageLogger.cerr.FwkReport.reportEvery = 1
 process.load(f'Configuration.Geometry.Geometry{options.geometry}Reco_cff')
 
-# note: only the products needed by the dumper are read; reading all products fails in this release
+# note: only the products needed by the dumper are read
+#       (LayerClusters, CLUE3D and recovery Tracksters, linked Tracksters and TICLCandidates); reading all products fails in this release
 #       with a ROOT dictionary parsing error for edm::Ref<vector<io_v1::TrackingParticle>>
 #       (same issue as in run-hgcal-reco/README.md).
 process.source = cms.Source('PoolSource',
@@ -34,6 +35,9 @@ process.source = cms.Source('PoolSource',
         'drop *',
         'keep *_hgcalMergeLayerClusters_*_*',
         f'keep *_{options.tracksters}_*_*',
+        'keep *_ticlTrackstersRecovery_*_*',
+        'keep *_ticlTracksterLinks_*_*',
+        'keep *_ticlCandidate_*_*',
     ),
     # (otherwise the kept products are dropped as well, since they are derived from dropped ones, e.g. the digis)
     dropDescendantsOfDroppedBranches = cms.untracked.bool(False),

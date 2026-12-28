@@ -1,0 +1,18 @@
+<use name="FWCore/Framework"/>
+<use name="FWCore/ParameterSet"/>
+<use name="FWCore/Utilities"/>
+<use name="FWCore/ServiceRegistry"/>
+<use name="FWCore/MessageLogger"/>
+<use name="CommonTools/UtilAlgos"/>
+<use name="DataFormats/Common"/>
+<use name="DataFormats/DetId"/>
+<use name="DataFormats/HGCRecHit"/>
+<use name="SimDataFormats/TruthInfo"/>
+<use name="SimDataFormats/CaloHit"/>
+<use name="PhysicsTools/TruthInfo"/>
+<use name="Geometry/CaloGeometry"/>
+<use name="Geometry/Records"/>
+<use name="RecoLocalCalo/HGCalRecAlgos"/>
+<use name="root"/>
+
+<flags EDM_PLUGIN="1"/>
