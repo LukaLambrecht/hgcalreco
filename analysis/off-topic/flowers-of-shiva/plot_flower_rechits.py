@@ -1,7 +1,8 @@
-# Make "flower" plots of RecHits, in the same style as plot_flower.py (which uses LayerClusters).
-# Input: the output file of the HGCalRecHitDumper
-# (see cmssw_packages/HGCalCustomization/RecHitDumper/README.md),
-# read with uproot, so no CMSSW environment is needed for this script itself.
+# Make "flower" plots of RecHits, in the same style as plot_flower_lc.py (which uses LayerClusters).
+#
+# Input: a flat ntuple with RecHit position and energy,
+# for example the output of the HGCalRecHitDumper
+# (see cmssw_packages/HGCalCustomization/RecHitDumper/README.md).
 
 import os
 import random
@@ -14,9 +15,9 @@ from flowertools import make_flower_plots
 if __name__=='__main__':
 
     # read command line arguments
-    parser = argparse.ArgumentParser(description='Make "flower" plots of RecHits (from the HGCalRecHitDumper output)')
+    parser = argparse.ArgumentParser(description='Make "flower" plots of RecHits.')
     parser.add_argument('-i', '--inputfile', required=True,
-        help='Input file (output of the HGCalRecHitDumper)')
+        help='Input file with RecHit position and energy (e.g. output of the HGCalRecHitDumper)')
     parser.add_argument('-o', '--outputdir', default='output_plots',
         help='Output directory for the plots (default: output_plots)')
     parser.add_argument('-n', '--nevents', default=-1, type=int,
