@@ -63,7 +63,7 @@ if __name__=='__main__':
 
     # loop over groups of events
     for indices in groups:
-        first, last = indices[0] + 1, indices[-1] + 1
+        first, last = indices[0], indices[-1]
         tag = f'event{first}' if first == last else f'events{first}to{last}'
         print(f'Now running on {tag}...')
 

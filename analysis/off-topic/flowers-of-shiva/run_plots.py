@@ -90,9 +90,9 @@ if __name__=='__main__':
         script = os.path.join(thisdir, 'plot_flower_animation.py')
         python, env, ext = get_animation_python()
         nevents = flowerdata.num_events(inputfiles['nopu'])
-        for i, first in enumerate(range(1, nevents + 1, GROUP_ANIMATION)):
-            last = min(first + GROUP_ANIMATION - 1, nevents)
-            outputbase = os.path.join(args.outputdir, 'animations', f'flower_full_nopu_events{first}-{last}')
+        for i, first in enumerate(range(0, nevents, GROUP_ANIMATION)):
+            last = min(first + GROUP_ANIMATION, nevents) - 1
+            outputbase = os.path.join(args.outputdir, 'animations', f'flower_full_nopu_events{first}to{last}')
             run([python, script, '-m', 'full', '-i', inputfiles['nopu'],
                  '-e', str(first), '-n', str(last - first + 1), '-o', outputbase + ext, outputbase + '.gif',
                  '--seed', str(SEED + 2 + i)], env=env)

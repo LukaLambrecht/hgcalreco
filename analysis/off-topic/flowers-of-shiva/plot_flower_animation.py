@@ -109,7 +109,7 @@ def build_reco(args):
     - vectors (CLUE3D and recovery Tracksters, followed through the stages): start and end (nstages, nvectors, 3),
       alive mask (nstages, nvectors), energy (nstages, nvectors).
     '''
-    sel = (args.first_event - 1, args.nevents)
+    sel = (args.first_event, args.nevents)
     rechits = read_events(args.inputfile, 'rechits', *sel, ['x', 'y', 'z', 'layer', 'lc_index'])
     lcs = read_events(args.inputfile, 'layerclusters', *sel,
                       ['x', 'y', 'z', 'lc_index', 'trackster_index', 'recovery_index', 'linked_index', 'candidate_index'])
@@ -232,7 +232,7 @@ def build_truth(args):
     - per Branch: start of its vector, direction, length, start time and energy;
     - the RecHits (positions and colour values) produced by the hits.
     '''
-    sel = (args.first_event - 1, args.nevents)
+    sel = (args.first_event, args.nevents)
     branches = read_events(args.inputfile, 'truthparticles', *sel)
     hits = read_events(args.inputfile, 'truthhits', *sel)
     rechits = read_events(args.inputfile, 'rechits', *sel, ['x', 'y', 'z', 'layer', 'detid'])
@@ -370,17 +370,23 @@ def render(fig, ax, fr, cmap, norm, args, limits):
     '''
     Draw one frame and return it as an RGBA array.
     '''
-    ax.cla()
+
+    # initializations
+    ax.cla() # clear current axis contents
     pos, alpha, colors = fr['pos'], fr['alpha'], fr['colors']
     m = alpha > 0
     if args.view == '3d': m &= (pos[:, 2] > 0)
     rgba = cmap(norm(colors[m]))
     rgba[:, 3] = alpha[m]
+    
+    # make scatter plot of points
     if args.view == '3d':
         ax.scatter(pos[m, 0], pos[m, 1], pos[m, 2], c=rgba, s=args.markersize, linewidths=0)
     else:
         ax.scatter(pos[m, 0], pos[m, 1], c=rgba, s=args.markersize, linewidths=0)
-    # vectors, with a colour gradient (layer at each piece of the vector) and a width growing with the energy
+    
+    # plot vectors,
+    # with a colour gradient by layer number and a width proportional to the energy
     a, b = fr['seg_a'], fr['seg_b']
     sm = (fr['seg_alpha'] > 0) & (np.linalg.norm(b - a, axis=1) > 1e-3)
     if args.view == '3d': sm &= (a[:, 2] > 0)
@@ -402,6 +408,8 @@ def render(fig, ax, fr, cmap, norm, args, limits):
         else:
             ax.add_collection(LineCollection(pieces.reshape(-1, 2, 3)[:, :, :2], colors=rgba, linewidths=width,
                                              capstyle='round'))
+
+    # finetune axes and aspect ratio
     if args.view == '3d':
         ax.set_xlim(limits['x']); ax.set_ylim(limits['y']); ax.set_zlim(limits['z'])
         ax.set_box_aspect((args.xstretch, 1, args.zstretch * (limits['z'][1] - limits['z'][0]) / (2 * limits['maxxy'])))
@@ -409,17 +417,27 @@ def render(fig, ax, fr, cmap, norm, args, limits):
     else:
         ax.set_xlim(limits['x']); ax.set_ylim(limits['y'])
         ax.set_aspect('equal')
+
+    # do not show the axes
     ax.axis('off')
+
+    # set background properties
     if args.background == 'transparent':
         fig.patch.set_alpha(0); ax.patch.set_alpha(0)
     else:
         fig.patch.set_facecolor('white'); fig.patch.set_alpha(1)
+
+    # update figure and return drawn image as array
     fig.canvas.draw()
     return np.array(fig.canvas.buffer_rgba())
 
 
 def visible_bbox(img, args):
-    ''' Bounding box (r0, r1, c0, c1) of the visible content of a rendered frame '''
+    '''
+    Bounding box of the visible content of a rendered frame.
+    Input: image in the form of an array of shape (rows, columns, RGB or RGBA).
+    Returns a tuple of the form (start row, end row, star column, end column).
+    '''
     if args.background == 'transparent': visible = img[:, :, 3] > 0
     else: visible = np.any(img[:, :, :3] < 250, axis=2)
     rows = np.where(np.any(visible, axis=1))[0]
@@ -439,7 +457,7 @@ if __name__=='__main__':
     parser.add_argument('-o', '--outputfile', default=None, nargs='+',
         help='Output file(s); the format follows the extension (.webp, .png = APNG, .gif; default: flower_<mode>.webp);'
              ' several files (e.g. a .webp and a .gif) can be given, the frames are rendered only once')
-    parser.add_argument('-e', '--first-event', default=1, type=int, help='First event (1-based; default: 1)')
+    parser.add_argument('-e', '--first-event', default=0, type=int, help='First event (0-based, as in flowerdata.py; default: 0)')
     parser.add_argument('-n', '--nevents', default=1, type=int,
         help='Number of events to stack in the animation (default: 1)')
     parser.add_argument('--view', default='3d', choices=['3d', 'xy'], help='3D view (positive endcap) or x-y projection')
@@ -497,6 +515,8 @@ if __name__=='__main__':
     parser.add_argument('--seed', default=None, type=int,
         help='Random seed for the colour map and viewing angle choice (default: none, i.e. different on every run)')
     args = parser.parse_args()
+
+    # check arguments and initialize some defaults
     if args.seed is not None: random.seed(args.seed)
     if args.outputfile is None: args.outputfile = [f'flower_{args.mode}.webp']
     for outputfile in args.outputfile:
@@ -506,14 +526,20 @@ if __name__=='__main__':
     # build the frames
     # (and collect all positions, the energies of the vectors, and |z| and layer pairs, for the common scales)
     frames, allpos, energies, absz, layer = [], [], [], [], []
+
     if args.mode in ('truth', 'full'):
+        # build frames with truth particles
         tdata = build_truth(args)
         frames += list(truth_frames(tdata, args))
+        # add everything to lists
         allpos += [tdata['cell'], tdata['b_start'], tdata['rh_pos'],
                    tdata['b_start'] + tdata['b_length'][:, None] * tdata['b_axis']]
         energies.append(tdata['b_energy'])
-        absz.append(tdata['zlayer'][0]); layer.append(tdata['zlayer'][1])
+        absz.append(tdata['zlayer'][0])
+        layer.append(tdata['zlayer'][1])
+
     if args.mode in ('reco', 'full'):
+        # build frames with reco objects
         rdata = build_reco(args)
         if args.mode == 'full' and not args.all_rechits and not args.other_rechits:
             # the RecHits not produced by the truth Branches (noise, pileup) are not shown at the start of the reco part;
@@ -532,10 +558,13 @@ if __name__=='__main__':
                     fr['label'] = 'all RecHits'
                     frames.append(fr)
             rframes = rframes[1:]
+        # add everything to lists
         frames += rframes
         allpos += [rdata['pos'].reshape(-1, 3), rdata['seg_a'].reshape(-1, 3), rdata['seg_b'].reshape(-1, 3)]
         energies.append(rdata['seg_energy'].flatten())
         absz.append(rdata['zlayer'][0]); layer.append(rdata['zlayer'][1])
+
+    # concatenate all positions and energies for common axis scales
     allpos = np.concatenate(allpos)
     energies = np.concatenate(energies)
     emax = np.amax(energies) if energies.size > 0 else 1.
@@ -563,12 +592,14 @@ if __name__=='__main__':
     fig = plt.figure(figsize=(8, 8), dpi=args.dpi)
     ax = fig.add_axes([0, 0, 1, 1], projection='3d' if args.view == '3d' else None)
 
-    # determine the crop box from all frames, then render and crop all frames
+    # determine the crop box from all frames
     boxes = [visible_bbox(render(fig, ax, fr, cmap, norm, args, limits), args) for fr in frames]
     boxes = [b for b in boxes if b is not None]
     r0, r1 = min(b[0] for b in boxes), max(b[1] for b in boxes)
     c0, c1 = min(b[2] for b in boxes), max(b[3] for b in boxes)
     pad = int(0.02 * max(r1 - r0, c1 - c0))
+
+    # render all images
     images, durations = [], []
     for i, fr in enumerate(frames):
         if i % 10 == 0: print(f'Rendering frame {i+1}/{len(frames)} ({fr["label"]})...', flush=True)
