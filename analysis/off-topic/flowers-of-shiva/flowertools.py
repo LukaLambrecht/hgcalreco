@@ -1,4 +1,5 @@
-# Common plotting tools for the flower plots (plot_flower.py and plot_flower_rechits.py)
+# Common plotting tools
+
 
 import os
 import random

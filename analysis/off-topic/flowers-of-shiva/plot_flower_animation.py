@@ -14,22 +14,20 @@
 # - full: truth and reco back to back, for the same event(s): truth Branches -> hits -> RecHits produced by them,
 #   then the other RecHits (noise, pileup) appear, then RecHits -> LayerClusters -> Tracksters -> TICLCandidates.
 #
-# Input: the flat ntuples of the dumpers in cmssw_packages/HGCalCustomization:
-# - RecHitDumper (both modes), LayerClusterDumper (reco mode, with selection=all), TruthHitDumper (truth mode).
+# Input: a flower event file (see DATAFORMAT.md), read with flowerdata.py.
 #
 # Output: an animated image; the format follows the file extension:
-# - .webp: animated WebP, full colour and transparency, small files (default)
-#   (needs a Pillow build with WebP support, e.g. the lxplus system python3, not the CMSSW one);
+# - .webp: animated WebP, full colour and transparency, small files (default);
 # - .png: animated PNG (APNG), full colour and transparency, larger files;
-# - .gif: GIF (only 256 colours and binary transparency; but e.g. supported by Google Slides).
-# Several output files can be given (e.g. -o flower.webp flower.gif): the frames are rendered only once.
+# - .gif: GIF, only 256 colours and binary transparency, but more widely supported;
+# Several output files can be given (e.g. -o flower.webp flower.gif).
 
 
 import os
 import random
 import argparse
 import numpy as np
-import uproot
+import flowerdata
 import matplotlib
 import matplotlib.pyplot as plt
 from matplotlib.collections import LineCollection
@@ -48,17 +46,15 @@ C_LIGHT = 29.9792458
 NPIECES = 16
 
 
-def read_events(filename, treename, first, nevents, branches=None):
+def read_events(filename, collection, first, nevents, fields=None):
     '''
-    Read the given events (0-based index of the first event, number of events) from a flat ntuple,
-    as a list (one element per event) of dicts of numpy arrays.
+    Read one collection for the given events (0-based index of the first event, number of events)
+    from a flower event file, as a list (one element per event) of dicts of numpy arrays.
     '''
-    tree = uproot.open(filename)[treename]
-    if first + nevents > tree.num_entries:
-        raise Exception(f'ERROR: requested events {first+1} to {first+nevents},'
-                        f' but {filename}:{treename} has only {tree.num_entries} events.')
-    arrays = tree.arrays(branches, entry_start=first, entry_stop=first + nevents, library='np')
-    return [{k: v[i] for k, v in arrays.items()} for i in range(nevents)]
+    events = flowerdata.read_events(filename, collections=[collection],
+                                    fields=None if fields is None else {collection: fields},
+                                    first=first, nevents=nevents)
+    return [ev[collection] for ev in events]
 
 
 def smoothstep(u):
@@ -114,32 +110,36 @@ def build_reco(args):
       alive mask (nstages, nvectors), energy (nstages, nvectors).
     '''
     sel = (args.first_event - 1, args.nevents)
-    rechits = read_events(args.rechits, 'dumper/rechits', *sel, ['x', 'y', 'z', 'layer', 'lc_index'])
-    lcs = read_events(args.layerclusters, 'dumper/layerclusters', *sel,
+    rechits = read_events(args.inputfile, 'rechits', *sel, ['x', 'y', 'z', 'layer', 'lc_index'])
+    lcs = read_events(args.inputfile, 'layerclusters', *sel,
                       ['x', 'y', 'z', 'lc_index', 'trackster_index', 'recovery_index', 'linked_index', 'candidate_index'])
-    tss = read_events(args.layerclusters, 'dumper/tracksters', *sel,
-                      ['collection', 'index', 'x', 'y', 'z', 'raw_energy', 'axis_x', 'axis_y', 'axis_z',
-                       'linked_index', 'candidate_index'])
-    cands = read_events(args.layerclusters, 'dumper/candidates', *sel, ['index', 'x', 'y', 'z', 'energy', 'eta', 'phi'])
+    tsfields = ['x', 'y', 'z', 'raw_energy', 'axis_x', 'axis_y', 'axis_z']
+    clue3d = read_events(args.inputfile, 'clue3d_tracksters', *sel, tsfields + ['linked_index', 'candidate_index'])
+    recovery = read_events(args.inputfile, 'recovery_tracksters', *sel, tsfields + ['linked_index', 'candidate_index'])
+    linked = read_events(args.inputfile, 'linked_tracksters', *sel, tsfields)
+    cands = read_events(args.inputfile, 'candidates', *sel, ['index', 'x', 'y', 'z', 'energy', 'eta', 'phi'])
     nstages = len(RECO_STAGES)
     out = {k: [] for k in ['pos', 'alive', 'colors', 'seg_a', 'seg_b', 'seg_alive', 'seg_energy']}
-    for R, L, T, C in zip(rechits, lcs, tss, cands):
+    for R, L, T3, TR, TL, C in zip(rechits, lcs, clue3d, recovery, linked, cands):
 
-        # LayerClusters: positions, and the row in the Trackster tree of the CLUE3D or recovery Trackster
+        # elements followed through the stages: the CLUE3D Tracksters, followed by the recovery Tracksters
+        # (as (collection, index) pairs), and for each LayerCluster the element it belongs to
+        # (its CLUE3D Trackster, else its recovery Trackster, else -1)
+        n3 = len(T3['x'])
+        elements = [(T3, i) for i in range(n3)] + [(TR, i) for i in range(len(TR['x']))]
+        lc_element = np.where(L['trackster_index'] >= 0, L['trackster_index'],
+                              np.where(L['recovery_index'] >= 0, n3 + L['recovery_index'], -1)).astype(int)
+
+        # vectors of the Tracksters (covering their LayerClusters): (start, end, axis)
         lcpos = np.stack([L['x'], L['y'], L['z']], axis=1)
-        tsrow = {(int(c), int(i)): row for row, (c, i) in enumerate(zip(T['collection'], T['index']))}
-        lc_element = np.array([tsrow[(0, int(t))] if t >= 0 else (tsrow[(1, int(r))] if r >= 0 else -1)
-                               for t, r in zip(L['trackster_index'], L['recovery_index'])], dtype=int)
+        def trackster_vector(T, i, lcmask):
+            center = np.array([T['x'][i], T['y'][i], T['z'][i]])
+            axis = direction([T['axis_x'][i], T['axis_y'][i], T['axis_z'][i]], center)
+            return segment(lcpos[lcmask], center, axis, args.min_length) + (axis,)
+        el_vec = [trackster_vector(T, i, lc_element == k) for k, (T, i) in enumerate(elements)]
+        linked_vec = [trackster_vector(TL, i, L['linked_index'] == i) for i in range(len(TL['x']))]
 
-        # vectors of all Tracksters (covering their LayerClusters) and of the candidates
-        tspos = np.stack([T['x'], T['y'], T['z']], axis=1)
-        tsaxis = np.stack([T['axis_x'], T['axis_y'], T['axis_z']], axis=1)
-        ts_vec = {}
-        for row, (c, i) in enumerate(zip(T['collection'], T['index'])):
-            if c == 2: m = (L['linked_index'] == i)
-            else: m = (lc_element == row)
-            axis = direction(tsaxis[row], tspos[row])
-            ts_vec[row] = segment(lcpos[m], tspos[row], axis, args.min_length) + (axis,)
+        # vectors of the candidates
         cand_vec, cand_energy = {}, {}
         for i, x, y, z, e, eta, phi in zip(C['index'], C['x'], C['y'], C['z'], C['energy'], C['eta'], C['phi']):
             m = (L['candidate_index'] == i)
@@ -149,21 +149,19 @@ def build_reco(args):
             axis = direction([np.cos(phi) * np.sin(theta), np.sin(phi) * np.sin(theta), np.cos(theta)], center)
             cand_vec[int(i)] = segment(lcpos[m], center, axis, args.min_length)
             cand_energy[int(i)] = e
-        linkedrow = {int(i): row for row, (c, i) in enumerate(zip(T['collection'], T['index'])) if c == 2}
 
         # vectors followed through the stages: one per CLUE3D or recovery Trackster
-        elements = [row for row, c in enumerate(T['collection']) if c in (0, 1)]
         m = len(elements)
         seg_a, seg_b = np.zeros((nstages, m, 3)), np.zeros((nstages, m, 3))
         seg_alive, seg_energy = np.zeros((nstages, m), dtype=bool), np.zeros((nstages, m))
-        for k, row in enumerate(elements):
-            a, b, _ = ts_vec[row]
-            seg_a[:, k], seg_b[:, k], seg_energy[:, k] = a, b, T['raw_energy'][row]
+        for k, (T, i) in enumerate(elements):
+            a, b, _ = el_vec[k]
+            seg_a[:, k], seg_b[:, k], seg_energy[:, k] = a, b, T['raw_energy'][i]
             seg_alive[2, k] = True
-            li, ci = int(T['linked_index'][row]), int(T['candidate_index'][row])
+            li, ci = int(T['linked_index'][i]), int(T['candidate_index'][i])
             if li >= 0:
-                seg_a[3:, k], seg_b[3:, k] = ts_vec[linkedrow[li]][:2]
-                seg_energy[3:, k] = T['raw_energy'][linkedrow[li]]
+                seg_a[3:, k], seg_b[3:, k] = linked_vec[li][:2]
+                seg_energy[3:, k] = TL['raw_energy'][li]
                 seg_alive[3, k] = True
             if ci >= 0 and ci in cand_vec:
                 seg_a[4, k], seg_b[4, k] = cand_vec[ci]
@@ -187,7 +185,7 @@ def build_reco(args):
         for idx in np.where(has)[0]:
             el = lc_element[rows[idx]]
             if el < 0: continue
-            a, b, axis = ts_vec[el]
+            a, b, axis = el_vec[el]
             pos[2][idx] = a + np.dot(pos[1][idx] - a, axis) * axis
         pos[3:] = pos[2]
 
@@ -235,9 +233,9 @@ def build_truth(args):
     - the RecHits (positions and colour values) produced by the hits.
     '''
     sel = (args.first_event - 1, args.nevents)
-    branches = read_events(args.truth, 'dumper/branches', *sel)
-    hits = read_events(args.truth, 'dumper/hits', *sel)
-    rechits = read_events(args.rechits, 'dumper/rechits', *sel, ['x', 'y', 'z', 'layer', 'detid'])
+    branches = read_events(args.inputfile, 'truthparticles', *sel)
+    hits = read_events(args.inputfile, 'truthhits', *sel)
+    rechits = read_events(args.inputfile, 'rechits', *sel, ['x', 'y', 'z', 'layer', 'detid'])
     keys = ['cell', 'start', 't_dep', 't', 'color', 'b_start', 'b_axis', 'b_length', 'b_t0', 'b_energy',
             'rh_pos', 'rh_color', 'rh_matched']
     out = {k: [] for k in keys}
@@ -437,10 +435,7 @@ if __name__=='__main__':
     parser.add_argument('-m', '--mode', required=True, choices=['reco', 'truth', 'full'],
         help='reco: RecHits -> LayerClusters -> Tracksters -> TICLCandidates; truth: truth Branches -> hits -> RecHits;'
              ' full: truth and reco back to back')
-    parser.add_argument('--rechits', required=True, help='Output file of the RecHit dumper')
-    parser.add_argument('--layerclusters', default=None,
-        help='Output file of the LayerCluster dumper, with selection=all (needed for reco mode)')
-    parser.add_argument('--truth', default=None, help='Output file of the truth hit dumper (needed for truth mode)')
+    parser.add_argument('-i', '--inputfile', required=True, help='Input flower event file (see DATAFORMAT.md)')
     parser.add_argument('-o', '--outputfile', default=None, nargs='+',
         help='Output file(s); the format follows the extension (.webp, .png = APNG, .gif; default: flower_<mode>.webp);'
              ' several files (e.g. a .webp and a .gif) can be given, the frames are rendered only once')
@@ -503,8 +498,6 @@ if __name__=='__main__':
         help='Random seed for the colour map and viewing angle choice (default: none, i.e. different on every run)')
     args = parser.parse_args()
     if args.seed is not None: random.seed(args.seed)
-    if args.mode in ('reco', 'full') and args.layerclusters is None: raise Exception('ERROR: reco and full mode need --layerclusters')
-    if args.mode in ('truth', 'full') and args.truth is None: raise Exception('ERROR: truth and full mode need --truth')
     if args.outputfile is None: args.outputfile = [f'flower_{args.mode}.webp']
     for outputfile in args.outputfile:
         ext = os.path.splitext(outputfile)[1].lower()

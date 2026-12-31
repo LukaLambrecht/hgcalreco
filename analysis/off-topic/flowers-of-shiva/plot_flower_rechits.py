@@ -1,14 +1,12 @@
 # Make "flower" plots of RecHits, in the same style as plot_flower_lc.py (which uses LayerClusters).
 #
-# Input: a flat ntuple with RecHit position and energy,
-# for example the output of the HGCalRecHitDumper
-# (see cmssw_packages/HGCalCustomization/RecHitDumper/README.md).
+# Input: a flower event file (see DATAFORMAT.md), read with flowerdata.py (only the rechits collection is used).
 
 import os
 import random
 import argparse
 import numpy as np
-import uproot
+import flowerdata
 from flowertools import make_flower_plots
 
 
@@ -17,7 +15,7 @@ if __name__=='__main__':
     # read command line arguments
     parser = argparse.ArgumentParser(description='Make "flower" plots of RecHits.')
     parser.add_argument('-i', '--inputfile', required=True,
-        help='Input file with RecHit position and energy (e.g. output of the HGCalRecHitDumper)')
+        help='Input flower event file (see DATAFORMAT.md)')
     parser.add_argument('-o', '--outputdir', default='output_plots',
         help='Output directory for the plots (default: output_plots)')
     parser.add_argument('-n', '--nevents', default=-1, type=int,
@@ -47,8 +45,6 @@ if __name__=='__main__':
         help='Background of the plots (default: transparent)')
     parser.add_argument('--seed', default=None, type=int,
         help='Random seed for the colour map and viewing angle choice (default: none, i.e. different on every run)')
-    parser.add_argument('--treename', default='dumper/rechits',
-        help='Name of the TTree in the input file (default: dumper/rechits)')
     args = parser.parse_args()
     if args.seed is not None: random.seed(args.seed)
 
@@ -57,9 +53,9 @@ if __name__=='__main__':
 
     # read the input tree
     branches = ['x', 'y', 'z', 'energy', 'layer', 'lc_index', 'trackster_index']
-    tree = uproot.open(args.inputfile)[args.treename]
-    nevents = tree.num_entries if args.nevents < 0 else min(args.nevents, tree.num_entries)
-    events = tree.arrays(branches, entry_stop=nevents, library='np')
+    ntot = flowerdata.num_events(args.inputfile)
+    nevents = ntot if args.nevents < 0 else min(args.nevents, ntot)
+    events = flowerdata.read_events(args.inputfile, collections=['rechits'], fields={'rechits': branches}, nevents=nevents)
 
     # define groups of events (as lists of event indices)
     group = args.group if args.group > 0 else nevents
@@ -72,7 +68,7 @@ if __name__=='__main__':
         print(f'Now running on {tag}...')
 
         # concatenate RecHits of the events in this group and apply selection
-        data = {b: np.concatenate([events[b][i] for i in indices]) for b in branches}
+        data = flowerdata.concatenate([events[i] for i in indices], 'rechits')
         mask = (data['energy'] >= args.min_energy)
         if args.selection == 'layerclusters': mask &= (data['lc_index'] >= 0)
         if args.selection == 'tracksters': mask &= (data['trackster_index'] >= 0)

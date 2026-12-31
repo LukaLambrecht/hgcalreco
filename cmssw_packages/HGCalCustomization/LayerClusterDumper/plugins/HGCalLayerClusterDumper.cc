@@ -2,9 +2,10 @@
 // Dump HGCAL LayerClusters into a flat TTree (one entry per event, one vector element per LayerCluster),
 // together with their layer (from the geometry, via hgcal::RecHitTools) and the indices of the
 // TICL objects they end up in: CLUE3D Trackster, recovery Trackster, linked Trackster and TICLCandidate.
-// The Tracksters and TICLCandidates themselves are written to two more flat TTrees
-// (with their energy, barycenter and the index of the object they are merged into),
+// The Tracksters (one TTree per collection: CLUE3D, recovery and linked) and the TICLCandidates themselves
+// are written to more flat TTrees (with their energy, barycenter and the index of the object they are merged into),
 // so the full chain LayerCluster -> Trackster -> linked Trackster -> TICLCandidate can be followed.
+// All indices are indices in the corresponding input collection, i.e. rows in the corresponding output TTree.
 // Equivalent of the HGCalRecHitDumper (see ../../RecHitDumper), but for LayerClusters.
 // See ../README.md for usage and the output format.
 
@@ -36,10 +37,69 @@
 #include "TTree.h"
 
 namespace {
-  // codes for the Trackster collections in the tracksters tree
-  constexpr int kCLUE3D = 0;
-  constexpr int kRecovery = 1;
-  constexpr int kLinked = 2;
+  // output TTree for one Trackster collection (one entry per event, one vector element per Trackster)
+  struct TracksterTree {
+    TTree* tree = nullptr;
+    bool withLinkedIndex = true;  // false for the linked Tracksters themselves
+    std::vector<int> index, nlcs, linkedIndex, candidateIndex;
+    std::vector<float> energy, x, y, z, axisX, axisY, axisZ, sigma;
+
+    void book(TFileService& fs,
+              const char* name,
+              const char* title,
+              bool withLinked,
+              unsigned int* run,
+              unsigned int* lumi,
+              unsigned long long* event) {
+      withLinkedIndex = withLinked;
+      tree = fs.make<TTree>(name, title);
+      tree->Branch("run", run);
+      tree->Branch("lumi", lumi);
+      tree->Branch("event", event);
+      tree->Branch("index", &index);
+      tree->Branch("raw_energy", &energy);
+      tree->Branch("x", &x);
+      tree->Branch("y", &y);
+      tree->Branch("z", &z);
+      tree->Branch("axis_x", &axisX);
+      tree->Branch("axis_y", &axisY);
+      tree->Branch("axis_z", &axisZ);
+      tree->Branch("sigma_pca", &sigma);
+      tree->Branch("nlcs", &nlcs);
+      if (withLinkedIndex)
+        tree->Branch("linked_index", &linkedIndex);
+      tree->Branch("candidate_index", &candidateIndex);
+    }
+
+    void clear() {
+      for (auto* v : {&index, &nlcs, &linkedIndex, &candidateIndex}) v->clear();
+      for (auto* v : {&energy, &x, &y, &z, &axisX, &axisY, &axisZ, &sigma}) v->clear();
+    }
+
+    // fill the Tracksters of a collection, given the index of the linked Trackster each one ends up in
+    // (for the linked Tracksters: the identity) and the TICLCandidate each linked Trackster ends up in
+    void fill(std::vector<ticl::Trackster> const& collection,
+              std::vector<int> const& toLinked,
+              std::vector<int> const& linkedToCandidate) {
+      for (size_t tsIdx = 0; tsIdx < collection.size(); ++tsIdx) {
+        auto const& ts = collection[tsIdx];
+        index.push_back(tsIdx);
+        energy.push_back(ts.raw_energy());
+        x.push_back(ts.barycenter().x());
+        y.push_back(ts.barycenter().y());
+        z.push_back(ts.barycenter().z());
+        // principal axis of the Trackster (PCA), and the spread along it
+        axisX.push_back(ts.eigenvectors(0).x());
+        axisY.push_back(ts.eigenvectors(0).y());
+        axisZ.push_back(ts.eigenvectors(0).z());
+        sigma.push_back(ts.sigmasPCA()[0]);
+        nlcs.push_back(ts.vertices().size());
+        linkedIndex.push_back(toLinked[tsIdx]);
+        candidateIndex.push_back(toLinked[tsIdx] >= 0 ? linkedToCandidate[toLinked[tsIdx]] : -1);
+      }
+      tree->Fill();
+    }
+  };
 
   // map each LayerCluster to a Trackster of a collection (first Trackster it belongs to, and the number of them)
   void mapLayerClusters(std::vector<ticl::Trackster> const& tracksters,
@@ -91,10 +151,8 @@ private:
   std::vector<int> layer_, zside_, detector_, nhits_, lcIndex_, tracksterIndex_, ntracksters_;
   std::vector<int> recoveryIndex_, linkedIndex_, nlinked_, candidateIndex_;
 
-  // output: Tracksters
-  TTree* tsTree_ = nullptr;
-  std::vector<int> tsCollection_, tsIndex_, tsNLCs_, tsLinkedIndex_, tsCandidateIndex_;
-  std::vector<float> tsEnergy_, tsX_, tsY_, tsZ_, tsAxisX_, tsAxisY_, tsAxisZ_, tsSigma_;
+  // output: Tracksters (one TTree per collection)
+  TracksterTree clue3dTree_, recoveryTree_, linkedTree_;
 
   // output: TICLCandidates
   TTree* candTree_ = nullptr;
@@ -144,23 +202,9 @@ void HGCalLayerClusterDumper::beginJob() {
   tree_->Branch("nlinked", &nlinked_);
   tree_->Branch("candidate_index", &candidateIndex_);
 
-  tsTree_ = fs->make<TTree>("tracksters", "Tracksters (CLUE3D, recovery and linked)");
-  tsTree_->Branch("run", &run_);
-  tsTree_->Branch("lumi", &lumi_);
-  tsTree_->Branch("event", &event_);
-  tsTree_->Branch("collection", &tsCollection_);
-  tsTree_->Branch("index", &tsIndex_);
-  tsTree_->Branch("raw_energy", &tsEnergy_);
-  tsTree_->Branch("x", &tsX_);
-  tsTree_->Branch("y", &tsY_);
-  tsTree_->Branch("z", &tsZ_);
-  tsTree_->Branch("axis_x", &tsAxisX_);
-  tsTree_->Branch("axis_y", &tsAxisY_);
-  tsTree_->Branch("axis_z", &tsAxisZ_);
-  tsTree_->Branch("sigma_pca", &tsSigma_);
-  tsTree_->Branch("nlcs", &tsNLCs_);
-  tsTree_->Branch("linked_index", &tsLinkedIndex_);
-  tsTree_->Branch("candidate_index", &tsCandidateIndex_);
+  clue3dTree_.book(*fs, "clue3d_tracksters", "CLUE3D Tracksters", true, &run_, &lumi_, &event_);
+  recoveryTree_.book(*fs, "recovery_tracksters", "Recovery Tracksters", true, &run_, &lumi_, &event_);
+  linkedTree_.book(*fs, "linked_tracksters", "Linked Tracksters", false, &run_, &lumi_, &event_);
 
   candTree_ = fs->make<TTree>("candidates", "TICLCandidates");
   candTree_->Branch("run", &run_);
@@ -184,8 +228,7 @@ void HGCalLayerClusterDumper::clear() {
   for (auto* v : {&x_, &y_, &z_, &energy_}) v->clear();
   for (auto* v : {&layer_, &zside_, &detector_, &nhits_, &lcIndex_, &tracksterIndex_, &ntracksters_,
                   &recoveryIndex_, &linkedIndex_, &nlinked_, &candidateIndex_}) v->clear();
-  for (auto* v : {&tsCollection_, &tsIndex_, &tsNLCs_, &tsLinkedIndex_, &tsCandidateIndex_}) v->clear();
-  for (auto* v : {&tsEnergy_, &tsX_, &tsY_, &tsZ_, &tsAxisX_, &tsAxisY_, &tsAxisZ_, &tsSigma_}) v->clear();
+  for (auto* t : {&clue3dTree_, &recoveryTree_, &linkedTree_}) t->clear();
   for (auto* v : {&candIndex_, &candPdgId_, &candCharge_, &candNLinked_, &candHasTrack_}) v->clear();
   for (auto* v : {&candEnergy_, &candRawEnergy_, &candEta_, &candPhi_, &candX_, &candY_, &candZ_}) v->clear();
 }
@@ -272,38 +315,13 @@ void HGCalLayerClusterDumper::analyze(const edm::Event& event, const edm::EventS
   }
   tree_->Fill();
 
-  // loop over Tracksters
-  auto fillTracksters = [&](std::vector<ticl::Trackster> const& collection, int code) {
-    for (size_t tsIdx = 0; tsIdx < collection.size(); ++tsIdx) {
-      auto const& ts = collection[tsIdx];
-      tsCollection_.push_back(code);
-      tsIndex_.push_back(tsIdx);
-      tsEnergy_.push_back(ts.raw_energy());
-      tsX_.push_back(ts.barycenter().x());
-      tsY_.push_back(ts.barycenter().y());
-      tsZ_.push_back(ts.barycenter().z());
-      // principal axis of the Trackster (PCA), and the spread along it
-      tsAxisX_.push_back(ts.eigenvectors(0).x());
-      tsAxisY_.push_back(ts.eigenvectors(0).y());
-      tsAxisZ_.push_back(ts.eigenvectors(0).z());
-      tsSigma_.push_back(ts.sigmasPCA()[0]);
-      tsNLCs_.push_back(ts.vertices().size());
-      if (code == kCLUE3D) {
-        tsLinkedIndex_.push_back(clue3dToLinked[tsIdx]);
-        tsCandidateIndex_.push_back(clue3dToLinked[tsIdx] >= 0 ? linkedToCandidate[clue3dToLinked[tsIdx]] : -1);
-      } else if (code == kRecovery) {
-        tsLinkedIndex_.push_back(recoveryToLinked[tsIdx]);
-        tsCandidateIndex_.push_back(recoveryToLinked[tsIdx] >= 0 ? linkedToCandidate[recoveryToLinked[tsIdx]] : -1);
-      } else {
-        tsLinkedIndex_.push_back(tsIdx);
-        tsCandidateIndex_.push_back(linkedToCandidate[tsIdx]);
-      }
-    }
-  };
-  fillTracksters(tracksters, kCLUE3D);
-  fillTracksters(recovery, kRecovery);
-  fillTracksters(linked, kLinked);
-  tsTree_->Fill();
+  // loop over Tracksters (one TTree per collection)
+  std::vector<int> linkedToLinked(linked.size());
+  for (size_t linkedIdx = 0; linkedIdx < linked.size(); ++linkedIdx)
+    linkedToLinked[linkedIdx] = linkedIdx;
+  clue3dTree_.fill(tracksters, clue3dToLinked, linkedToCandidate);
+  recoveryTree_.fill(recovery, recoveryToLinked, linkedToCandidate);
+  linkedTree_.fill(linked, linkedToLinked, linkedToCandidate);
 
   // loop over TICLCandidates
   // note: the position of a TICLCandidate is the energy-weighted barycenter of its linked Tracksters
